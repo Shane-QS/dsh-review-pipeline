@@ -89,3 +89,4 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
+# pre-commit hook smoke 2026-12-20
