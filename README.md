@@ -115,3 +115,14 @@ python scripts/judge.py --stage plan --task <父任务单.md> --children <subtas
 python scripts/judge_batch.py --task <任务单.md> --diff <full.diff> --assert-log <assert.log> --max-chars 60000
 python scripts/flow_check.py --tid <父id> --parent
 ```
+---
+
+## v1.6.1：配置变更回归 + 流水线体检（2026-12-20）
+
+- `tests/` —— 确定性单测（pytest，0 token，秒级）：plan_check / judge.validate / judge_batch / flow_check / assert 辅助
+- `scripts/regress.py` —— `--quick`（跑 tests）、`--golden`（跑 golden k3）、`--check-fresh`（prompt_sha / golden_sha 是否与 latest.json 一致）、`--all`
+- `hooks/pre-commit` —— 改 `scripts/ docs/流水线规则.md docs/任务单模板.md docs/judge-prompts.md docs/golden/` 时自动跑 quick + check-fresh
+  装法：`cp hooks/pre-commit .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit`
+- `scripts/pipeline_health.py` —— 确定性体检：ledger / rounds / golden(latest) / kb_log → 指标 + 阈值 → 异常写 `docs/brain-inbox/<date>-intent-health.md`
+- golden v2：17 题（draft 5 + review 7 + plan 5）；结果里带 `prompt_sha` / `golden_sha`；写 `docs/golden/latest.json`
+- `docs/流程档位表.md` —— 小/大 × 个人/公司的档位选择

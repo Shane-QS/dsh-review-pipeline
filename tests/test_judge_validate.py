@@ -1,0 +1,39 @@
+# -*- coding: utf-8 -*-
+"""judge.validate() 的确定性单测（0 token）。"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import judge
+
+
+def test_pass_all_stages():
+    for st in ("draft", "review", "plan"):
+        assert judge.validate({"verdict": "PASS", "code": None, "reason": "x"}, st) is None
+
+
+def test_flag_codes_per_stage():
+    assert judge.validate({"verdict": "FLAG", "code": "DRAFT_MISSING", "reason": "x"}, "draft") is None
+    assert judge.validate({"verdict": "FLAG", "code": "MISSING_SPEC", "reason": "x"}, "review") is None
+    assert judge.validate({"verdict": "FLAG", "code": "PLAN_MISSING", "reason": "x"}, "plan") is None
+
+
+def test_cross_stage_code_rejected():
+    assert judge.validate({"verdict": "FLAG", "code": "PLAN_MISSING", "reason": "x"}, "draft")
+    assert judge.validate({"verdict": "FLAG", "code": "DRAFT_MISSING", "reason": "x"}, "review")
+    assert judge.validate({"verdict": "FLAG", "code": "MISSING_SPEC", "reason": "x"}, "plan")
+
+
+def test_pass_must_have_null_code():
+    assert judge.validate({"verdict": "PASS", "code": "REGRESSION"}, "review")
+
+
+def test_unknown_verdict():
+    assert judge.validate({"verdict": "MAYBE"}, "draft")
+
+
+def test_advice_type_and_truncate():
+    assert judge.validate({"verdict": "PASS", "code": None, "advice": "x"}, "draft")
+    obj = {"verdict": "PASS", "code": None, "advice": ["a", "b", "c"]}
+    assert judge.validate(obj, "draft") is None
+    assert obj["advice"] == ["a", "b"]

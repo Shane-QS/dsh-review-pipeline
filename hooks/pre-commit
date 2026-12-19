@@ -1,0 +1,28 @@
+#!/bin/sh
+# 配置变更门禁（Anthropic SDLC：配置享受代码同等待遇）
+# 装法：cp hooks/pre-commit .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
+cd "$(git rev-parse --show-toplevel)" || exit 0
+
+changed=$(git diff --cached --name-only)
+echo "$changed" | grep -qE '^(scripts/|tests/|docs/(流水线规则|任务单模板|judge-prompts)\.md|docs/golden/)' || exit 0
+
+if [ -x "/d/HMruanjian/anaconda/python.exe" ]; then
+  PY="/d/HMruanjian/anaconda/python.exe"
+elif command -v python >/dev/null 2>&1; then
+  PY=python
+elif command -v python3 >/dev/null 2>&1; then
+  PY=python3
+else
+  echo "[pre-commit] 找不到 python —— 跳过回归"
+  exit 0
+fi
+
+"$PY" -X utf8 scripts/regress.py --quick || {
+  echo "[pre-commit] quick tests 失败 —— 拒绝提交"
+  exit 1
+}
+"$PY" -X utf8 scripts/regress.py --check-fresh || {
+  echo "[pre-commit] golden 过期（prompt/题集变了）—— 先跑 python scripts/judge_golden.py --k 3 再提交"
+  exit 1
+}
+exit 0

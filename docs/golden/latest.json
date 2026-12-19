@@ -1,0 +1,12 @@
+{
+  "model": "anthropic/claude-sonnet-5.5",
+  "date": "2026-12-20",
+  "k": 1,
+  "n": 17,
+  "ok": 17,
+  "cost": 0.0735,
+  "prompt_sha": "ef0b57b48a14f1ba22a0f5add5caf43dee778b4ee46b9af063ee93b2cdf2d2cf",
+  "golden_sha": "05171ba0dd38e7f7108685d73f1ae3353925fd2bcf11481d7b6dd45b34694b70",
+  "false_flag": [],
+  "missed_flag": []
+}

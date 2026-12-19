@@ -1,0 +1,61 @@
+# -*- coding: utf-8 -*-
+"""flow_check 的确定性单测（0 token）。"""
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import flow_check as fc
+
+
+def _pass_json(p):
+    p.write_text(json.dumps({"verdict": "PASS"}), encoding="utf-8")
+
+
+def _mk_child(d):
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "01_orig.txt").write_text("orig", encoding="utf-8")
+    (d / "02_task.md").write_text("task", encoding="utf-8")
+    _pass_json(d / "03_draft.json")
+    (d / "04_assert.log").write_text("[assert] VERDICT: PASS\n", encoding="utf-8")
+    _pass_json(d / "05_review.json")
+
+
+def test_single_ok(tmp_path):
+    _mk_child(tmp_path)
+    ok, missing = fc.check_single(tmp_path)
+    assert not missing
+
+
+def test_single_missing(tmp_path):
+    (tmp_path / "02_task.md").write_text("task", encoding="utf-8")
+    ok, missing = fc.check_single(tmp_path)
+    assert missing
+
+
+def test_single_assert_fail(tmp_path):
+    _mk_child(tmp_path)
+    (tmp_path / "04_assert.log").write_text("[assert] VERDICT: FAIL\n", encoding="utf-8")
+    ok, missing = fc.check_single(tmp_path)
+    assert any("VERDICT: PASS" in x for x in missing)
+
+
+def test_parent_ok(tmp_path):
+    (tmp_path / "00_orig.txt").write_text("orig", encoding="utf-8")
+    (tmp_path / "01_parent.md").write_text("parent", encoding="utf-8")
+    (tmp_path / "03_split.json").write_text(json.dumps({"ok": True}), encoding="utf-8")
+    _pass_json(tmp_path / "03_plan_review.json")
+    _mk_child(tmp_path / "subtasks" / "S01")
+    (tmp_path / "integration").mkdir()
+    (tmp_path / "integration" / "04_assert.log").write_text("[assert] VERDICT: PASS\n", encoding="utf-8")
+    _pass_json(tmp_path / "integration" / "05_review.json")
+    ok, missing = fc.check_parent(tmp_path)
+    assert not missing
+
+
+def test_parent_missing_split(tmp_path):
+    (tmp_path / "00_orig.txt").write_text("orig", encoding="utf-8")
+    (tmp_path / "01_parent.md").write_text("parent", encoding="utf-8")
+    (tmp_path / "subtasks").mkdir()
+    ok, missing = fc.check_parent(tmp_path)
+    assert any("03_split.json" in x for x in missing)

@@ -20,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
-from judge import SYS_DRAFT, SYS_REVIEW, strip_fence, validate, get_key  # noqa: E402
+from judge import SYS_DRAFT, SYS_REVIEW, SYS_PLAN, strip_fence, validate, get_key  # noqa: E402
 
 GOLDEN = ROOT / "docs" / "golden" / "judge-golden.json"
 
@@ -34,13 +34,21 @@ def call(case, model, max_tokens=128000, timeout=120):
         m2 = "TASK-" + uuid.uuid4().hex[:12]
         user = ("【主人原话】" + NL + "<<<" + m1 + ">>>" + NL + case.get("orig", "") + NL + "<<<END-" + m1 + ">>>" + NL + NL
                 + "【任务单】" + NL + "<<<" + m2 + ">>>" + NL + case.get("task", "") + NL + "<<<END-" + m2 + ">>>")
-    else:
+    elif stage == "review":
         sysmsg = SYS_REVIEW
         m1 = "DIFF-" + uuid.uuid4().hex[:12]
         m2 = "LOG-" + uuid.uuid4().hex[:12]
         user = ("【定稿任务单】" + NL + case.get("task", "") + NL + NL + "【git diff】" + NL + "<<<" + m1 + ">>>" + NL
                 + case.get("diff", "") + NL + "<<<END-" + m1 + ">>>" + NL + NL + "【assert 报告】" + NL + "<<<" + m2 + ">>>" + NL
                 + case.get("assert_log", "") + NL + "<<<END-" + m2 + ">>>")
+    else:
+        sysmsg = SYS_PLAN
+        m1 = "PARENT-" + uuid.uuid4().hex[:12]
+        parts = ["【父任务单】", "<<<" + m1 + ">>>", case.get("task", ""), "<<<END-" + m1 + ">>>"]
+        for i, ch in enumerate(case.get("children", [])):
+            m2 = "CHILD-" + uuid.uuid4().hex[:12]
+            parts += ["", "【子任务单 %d】" % (i + 1), "<<<" + m2 + ">>>", ch, "<<<END-" + m2 + ">>>"]
+        user = NL.join(parts)
     body = {"model": model, "max_tokens": max_tokens, "system": sysmsg,
             "messages": [{"role": "user", "content": user}]}
     req = urllib.request.Request("https://openrouter.ai/api/v1/messages",
@@ -113,11 +121,18 @@ def main(argv=None):
     fn = [r["id"] for r in results if r.get("expected") == "FLAG" and "PASS" in r.get("gots", [])]
     print("误 FLAG(该PASS判FLAG): %s ｜ 漏 FLAG(该FLAG判PASS): %s" % (fp or "无", fn or "无"))
 
+    import hashlib
+    prompt_sha = hashlib.sha256((SYS_DRAFT + SYS_REVIEW + SYS_PLAN).encode("utf-8")).hexdigest()
+    golden_sha = hashlib.sha256(GOLDEN.read_bytes()).hexdigest()
+    payload = {"model": a.model, "date": dt.date.today().isoformat(), "k": a.k,
+               "n": len(cases), "ok": n_ok, "cost": round(cost, 4),
+               "prompt_sha": prompt_sha, "golden_sha": golden_sha,
+               "false_flag": fp, "missed_flag": fn, "results": results}
     out = a.out or str(ROOT / "docs" / "golden" / ("result-%s.json" % dt.date.today().isoformat()))
-    Path(out).write_text(json.dumps({"model": a.model, "date": dt.date.today().isoformat(), "k": a.k,
-                                     "n": len(cases), "ok": n_ok, "cost": round(cost, 4),
-                                     "false_flag": fp, "missed_flag": fn, "results": results},
-                                    ensure_ascii=False, indent=2), encoding="utf-8")
+    Path(out).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    (ROOT / "docs" / "golden" / "latest.json").write_text(
+        json.dumps({k: v for k, v in payload.items() if k != "results"}, ensure_ascii=False, indent=2),
+        encoding="utf-8")
     print("写到:", out)
     return 0 if n_ok == len(cases) else 1
 
