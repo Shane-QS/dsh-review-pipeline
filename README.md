@@ -96,3 +96,22 @@ python scripts/flow_check.py --tid <tid>
 - 最后一次 golden：12/12（Sonnet 5.5，k1 $0.049 / k3 $0.147）；备用判官 GPT 6.2 sol 12/12（k3 $0.049）
 - 三轮评审（r3）：8 HIGH / 19 MED / 10 LOW 已修
 - 详细记录：`docs/KIT-项目记录.md`
+
+---
+
+## v1.5：大任务（父任务单 + 顺序子任务单）
+
+- `scripts/plan_check.py` —— 拆单机器检查（A 覆盖 / 依赖无环 / allow 子集 / 兄弟 allow 不重叠）
+- `scripts/judge.py --stage plan` —— 拆单判官（PLAN_MISSING / PLAN_OVERREACH / PLAN_CONFLICT）
+- `scripts/judge_batch.py` —— 大 diff 按文件分批复核（任一批 FLAG 即 FLAG / 任一批 ERROR 即 ERROR）
+- `scripts/flow_check.py --parent` —— 父子工件审计
+- `docs/任务单模板.md`（大任务模板）· `docs/流水线规则.md` §15
+- 不做：并行 / worktree / Team / 自动 DAG
+
+用法：
+```
+python scripts/plan_check.py --parent <父任务单.md> --children <subtasks目录> --out 03_split.json
+python scripts/judge.py --stage plan --task <父任务单.md> --children <subtasks目录>
+python scripts/judge_batch.py --task <任务单.md> --diff <full.diff> --assert-log <assert.log> --max-chars 60000
+python scripts/flow_check.py --tid <父id> --parent
+```

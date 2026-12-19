@@ -1,16 +1,25 @@
 # -*- coding: utf-8 -*-
 """flow_check.py — 收尾前的“流程凭证”审计（治“调度官自己说走完了”）。
 
-用法：
+v1 用法：
   python scripts/flow_check.py --tid T-20261215-09 [--dir <工件目录>] [--fast] [--json]
 
+v1.5 大任务（父任务）用法：
+  python scripts/flow_check.py --tid <父id> --parent [--dir <父目录>] [--json]
+
 工件约定（**放 repo 外**，免得被当成改动）：
-  D:/DSH-Kit/.dsh-work/<tid>/
-    01_orig.txt      主人原话（逐字）
-    02_task.md       任务单
-    03_draft.json    审单判官输出（{"verdict":"PASS",...}）
-    04_assert.log    assert.py --log 的输出
-    05_review.json   复核判官输出（{"verdict":"PASS",...}）
+  单任务：
+    <.dsh-work>/<tid>/01_orig.txt 02_task.md 03_draft.json 04_assert.log 05_review.json
+  大任务（--parent）：
+    <.dsh-work>/<父id>/
+      00_orig.txt          原话
+      01_parent.md         父任务单
+      03_split.json        plan_check.py 输出（ok=true）
+      03_plan_review.json  judge --stage plan 的输出（PASS）
+      subtasks/<子id>/     每个 5 件套（01_orig,02_task,03_draft,04_assert,05_review）
+      integration/
+        04_assert.log      (父任务单跑 assert)
+        05_review.json     (集成复核 judge --stage review)
 
 --fast（快车道）：只查 02_task.md + 04_assert.log（VERDICT: PASS）
 退出码：0 = 凭证齐 / 1 = 缺东西
@@ -31,15 +40,15 @@ def _read(p):
         return ""
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--tid", required=True)
-    ap.add_argument("--dir", default="")
-    ap.add_argument("--fast", action="store_true")
-    ap.add_argument("--json", action="store_true")
-    a = ap.parse_args(argv)
+def _verdict_pass(p):
+    try:
+        return json.loads(_read(p)).get("verdict") == "PASS"
+    except Exception:
+        return False
 
-    d = Path(a.dir) if a.dir else (WORKROOT / a.tid)
+
+def check_single(d, fast=False):
+    """查一个v1单件目录；返回 (ok_list, missing)。"""
     missing, ok_list = [], []
 
     def need(fn, what):
@@ -53,9 +62,7 @@ def main(argv=None):
     if p:
         ok_list.append("02_task.md")
 
-    if a.fast:
-        pass
-    else:
+    if not fast:
         p = need("01_orig.txt", "主人原话")
         if p:
             ok_list.append("01_orig.txt")
@@ -63,6 +70,7 @@ def main(argv=None):
             p = need(fn, "判官输出")
             if not p:
                 continue
+            obj = None
             try:
                 obj = json.loads(_read(p))
             except Exception:
@@ -80,8 +88,88 @@ def main(argv=None):
             ok_list.append("04_assert.log")
         else:
             missing.append("04_assert.log 里没有 '[assert] VERDICT: PASS'")
+    return ok_list, missing
 
-    res = {"tid": a.tid, "dir": str(d), "fast": a.fast, "ok": not missing,
+
+def check_parent(d):
+    missing, ok_list = [], []
+
+    def need(rel, what):
+        p = d / rel
+        if not p.exists():
+            missing.append("%s（缺 %s）" % (rel, what))
+            return None
+        return p
+
+    for rel, what in (("00_orig.txt", "原话"), ("01_parent.md", "父任务单")):
+        p = need(rel, what)
+        if p:
+            ok_list.append(rel)
+
+    p = need("03_split.json", "拆单机器检查")
+    if p:
+        try:
+            obj = json.loads(_read(p))
+            if obj.get("ok") is True:
+                ok_list.append("03_split.json")
+            else:
+                missing.append("03_split.json 的 ok 不是 true")
+        except Exception:
+            missing.append("03_split.json 不是合法 JSON")
+
+    p = need("03_plan_review.json", "拆单审查")
+    if p:
+        if _verdict_pass(p):
+            ok_list.append("03_plan_review.json")
+        else:
+            missing.append("03_plan_review.json 的 verdict 不是 PASS")
+
+    subs_dir = d / "subtasks"
+    subs = sorted(x for x in subs_dir.glob("*") if x.is_dir()) if subs_dir.is_dir() else []
+    if not subs:
+        missing.append("subtasks/ 下没有子任务目录")
+    for sd in subs:
+        ok2, miss2 = check_single(sd, fast=False)
+        if miss2:
+            missing += ["subtasks/%s: %s" % (sd.name, m) for m in miss2]
+        else:
+            ok_list.append("subtasks/%s" % sd.name)
+
+    inter = d / "integration"
+    for rel, what, kind in (("04_assert.log", "集成 assert 日志", "assert"),
+                            ("05_review.json", "集成复核", "review")):
+        p = need("integration/" + rel, what)
+        if not p:
+            continue
+        if kind == "assert":
+            if "[assert] VERDICT: PASS" in _read(p):
+                ok_list.append("integration/" + rel)
+            else:
+                missing.append("integration/04_assert.log 里没有 '[assert] VERDICT: PASS'")
+        else:
+            if _verdict_pass(p):
+                ok_list.append("integration/" + rel)
+            else:
+                missing.append("integration/05_review.json 的 verdict 不是 PASS")
+    return ok_list, missing
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--tid", required=True)
+    ap.add_argument("--dir", default="")
+    ap.add_argument("--fast", action="store_true")
+    ap.add_argument("--parent", action="store_true", help="大任务（父任务）工件检查")
+    ap.add_argument("--json", action="store_true")
+    a = ap.parse_args(argv)
+
+    d = Path(a.dir) if a.dir else (WORKROOT / a.tid)
+    if a.parent:
+        ok_list, missing = check_parent(d)
+    else:
+        ok_list, missing = check_single(d, fast=a.fast)
+
+    res = {"tid": a.tid, "dir": str(d), "fast": a.fast, "parent": a.parent, "ok": not missing,
            "ok_items": ok_list, "missing": missing}
     if a.json:
         print(json.dumps(res, ensure_ascii=False))
