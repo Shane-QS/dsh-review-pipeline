@@ -1,0 +1,80 @@
+# dsh-review-pipeline
+
+DSH-Kit 的「**多模型评审流水线**」—— 一份独立存档（2026-12-19 从 DSH-Kit 抽出，宿主升级前留底）。
+
+> 一条流水线：需求 → 拷打 → **任务单** → **审单判官**(大模型) → 用户确认 → **Round1 执行**(大模型) → **机器门禁** `assert.py` → **复核判官**(大模型) → FLAG 就 **Round2**(换模型) → **熔断**（最多 3 轮）
+
+## 目录
+
+```
+scripts/
+  judge.py           审单 / 复核判官（OpenRouter，默认 Claude Sonnet 5.5）→ PASS 0 / FLAG 3 / JUDGE_ERROR 4
+  judge_golden.py    golden set 校准（--k 3 = Pass^3）
+  assert.py          机器门禁：基线 tag、allow、required_new_tests、AST 回归、密钥扫描、ruff
+  flow_check.py      产物审计（.dsh-work/<tid>/ 01..05 在不在）
+  ledger.py          账本 → docs/metrics/ledger.jsonl（按阶段 / 按任务汇总）
+  round_guard.py     轮次 / 花费熔断（rounds>2 → exit 3，spent>cap → exit 4）
+  run_with_guard.py  跑命令，无进展 180s 杀（125）/ 硬超时 1800s（124）
+  model_review.py    月度模型价目重评 → docs/model-review/*.md
+  claude_review.py   流程外第三方评审（claude 读文档提意见）
+docs/
+  流水线规则.md      规则本体（FLAG 枚举、快车道、熔断、评审轮次…）
+  judge-prompts.md   判官系统提示词（SYS_DRAFT / SYS_REVIEW）
+  任务单模板.md      toml 任务单模板
+  模型选型.md        当前模型分工与价格
+  golden/judge-golden.json   golden 题集（12 题：审单 5 + 复核 7）
+  golden/result-*.json       golden 跑分记录
+  metrics/ledger.jsonl       账本
+  metrics/rounds.json        轮次/花费状态
+  reviews/                   三轮 r3 评审 + Opus prompt 评审
+  KIT-项目记录.md            这条流水线是怎么做出来的（进化史）
+  kit-metrics.md / 审核清单.md / 交付前自检清单.md / 对外说法-对比开源.md
+```
+
+## 依赖 / 前提
+
+- **Python 3**（Windows；脚本用 `sys.executable` 也可指定任务单里的 `python`）
+- **Windows 环境变量 `OPENROUTER_API_KEY`**（judge.py 从 HKLM 环境读）
+- 网络：OpenRouter（默认走系统代理）
+- 判官模型：`anthropic/claude-sonnet-5.5`（可用 `--model` 换）；执行器：DeepSeek / GPT / Gemini
+- 本流水线绑定的宿主版本（截至 2026-12-19）：DSH Desktop 2.0.17 / 内核 0.2.0-rc.2
+
+## 用法（几条常用）
+
+```bash
+# 审单（任务单 vs 主人原话）
+python scripts/judge.py --stage draft --task task.md --orig orig.txt
+
+# 复核（需要 diff + assert 报告）
+python scripts/assert.py --repo <repo> --task task.md            # 出报告 / --start 打基线
+python scripts/judge.py --stage review --task task.md --diff d.txt --assert-log assert.log
+
+# 机器门禁
+python scripts/assert.py --repo <repo> --task task.md --start    # 基线 tag + 快照
+python scripts/assert.py --repo <repo> --task task.md            # 判 VERDICT
+
+# golden 校准
+python scripts/judge_golden.py --k 1
+
+# 账本 / 熔断
+python scripts/ledger.py
+python scripts/round_guard.py --task <tid> --check
+
+# 产物审计
+python scripts/flow_check.py --tid <tid>
+```
+
+## 退出码
+
+| 脚本 | 0 | 其它 |
+|---|---|---|
+| judge.py | PASS | 3 = FLAG ｜ 4 = JUDGE_ERROR |
+| assert.py | PASS | 1 = FAIL ｜ 2 = PASS_WITH_SKIP |
+| round_guard.py | ok | 3 = 轮次超（该拍板）｜ 4 = 花费超 |
+| run_with_guard.py | 被执行命令 0 | 125 = 无进展 ｜ 124 = 硬超时 |
+
+## 历史 / 现状
+
+- 最后一次 golden：12/12（Sonnet 5.5，k1 $0.049 / k3 $0.147）；备用判官 GPT 6.2 sol 12/12（k3 $0.049）
+- 三轮评审（r3）：8 HIGH / 19 MED / 10 LOW 已修
+- 详细记录：`docs/KIT-项目记录.md`

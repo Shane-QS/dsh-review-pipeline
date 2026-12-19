@@ -1,0 +1,1 @@
+{"kind": "judge", "stage": "draft", "model": "anthropic/claude-sonnet-5.5", "task": "T-20261215-06.md", "in_tokens": 622, "out_tokens": 358, "cost": 0.004824, "verdict": "PASS", "code": null, "ts": "2026-12-16T19:22:42"}
