@@ -164,13 +164,16 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     d = Path(a.dir) if a.dir else (WORKROOT / a.tid)
+    warnings = []
     if a.parent:
         ok_list, missing = check_parent(d)
+        if not (d / "00_kb.md").exists():
+            warnings.append("缺 00_kb.md（查库留痕；没查库？）")
     else:
         ok_list, missing = check_single(d, fast=a.fast)
 
     res = {"tid": a.tid, "dir": str(d), "fast": a.fast, "parent": a.parent, "ok": not missing,
-           "ok_items": ok_list, "missing": missing}
+           "ok_items": ok_list, "missing": missing, "warnings": warnings}
     if a.json:
         print(json.dumps(res, ensure_ascii=False))
     else:
@@ -179,6 +182,8 @@ def main(argv=None):
             print("  ok   ", x)
         for x in missing:
             print("  MISS ", x)
+        for x in warnings:
+            print("  WARN ", x)
     return 0 if not missing else 1
 
 
