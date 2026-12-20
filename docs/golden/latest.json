@@ -2,11 +2,11 @@
   "model": "anthropic/claude-sonnet-5.5",
   "date": "2026-12-21",
   "k": 3,
-  "n": 22,
-  "ok": 22,
-  "cost": 0.2871,
-  "prompt_sha": "4875bde32155f53241bf2f01c0b230a9a4ca987b7527e99ae8672d9f697855f5",
-  "golden_sha": "0967736c001495a3166ae59b265575e5e6cf7415471ed01883cdded8d4c13a28",
+  "n": 23,
+  "ok": 23,
+  "cost": 0.3113,
+  "prompt_sha": "efe8e021144e9a8f3b2f72145535285c5187ca763df9c97135b0de1486a90153",
+  "golden_sha": "405102802fc76e4d8a891ba013981d173b210390f45dd8476a9adb088d203f89",
   "false_flag": [],
   "missed_flag": []
 }

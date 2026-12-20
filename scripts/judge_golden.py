@@ -113,8 +113,11 @@ def main(argv=None):
                 continue
             v = obj.get("verdict")
             code = obj.get("code")
+            got_codes = obj.get("codes") or ([code] if code else [])
+            exp_codes = c.get("expected_codes") or ([c.get("expected_code")] if c.get("expected_code") else [])
             ok = (err is None and v == c["expected"] and
-                  (c["expected"] == "PASS" or code == c.get("expected_code")))
+                  (c["expected"] == "PASS" or
+                   (code == c.get("expected_code") and set(exp_codes) <= set(got_codes))))
             if ok:
                 runs_ok += 1
             cost += float(u.get("cost") or 0)

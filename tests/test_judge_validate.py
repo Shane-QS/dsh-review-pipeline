@@ -43,3 +43,18 @@ def test_integration_codes():
     for code in ("INT_MISSING", "INT_CONFLICT", "INT_REGRESSION"):
         assert judge.validate({"verdict": "FLAG", "code": code, "reason": "x"}, "integration") is None
     assert judge.validate({"verdict": "FLAG", "code": "MISSING_SPEC", "reason": "x"}, "integration")
+
+
+def test_codes_multi():
+    assert judge.validate({"verdict": "FLAG", "code": "INT_CONFLICT",
+                           "codes": ["INT_CONFLICT", "INT_MISSING"], "reason": "x"}, "integration") is None
+    assert judge.validate({"verdict": "FLAG", "code": "INT_CONFLICT", "codes": ["INT_CONFLICT"],
+                           "reason": "x"}, "integration") is None
+    assert judge.validate({"verdict": "FLAG", "code": "INT_CONFLICT", "codes": ["INT_MISSING"],
+                           "reason": "x"}, "integration") is not None
+    assert judge.validate({"verdict": "FLAG", "code": "INT_CONFLICT", "codes": ["NOPE"],
+                           "reason": "x"}, "integration") is not None
+    assert judge.validate({"verdict": "PASS", "code": None, "codes": ["INT_MISSING"],
+                           "reason": "x"}, "integration") is not None
+    assert judge.validate({"verdict": "PASS", "code": None, "codes": [], "reason": "x"},
+                          "integration") is None
