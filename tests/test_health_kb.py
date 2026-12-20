@@ -20,7 +20,7 @@ def test_health_empty(tmp_path, monkeypatch):
 
 
 def test_health_redo_threshold(tmp_path, monkeypatch):
-    lines = [json.dumps({"stage": "draft", "verdict": "FLAG", "code": "DRAFT_MISSING", "cost": 0.01})] * 3
+    lines = [json.dumps({"stage": "draft", "verdict": "FLAG", "code": "DRAFT_MISSING", "cost": 0.01})] * 25
     (tmp_path / "l.jsonl").write_text("\n".join(lines), encoding="utf-8")
     monkeypatch.setattr(hp, "LEDGER", tmp_path / "l.jsonl")
     monkeypatch.setattr(hp, "ROUNDS", tmp_path / "r.json")

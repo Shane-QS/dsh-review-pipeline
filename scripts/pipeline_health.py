@@ -24,6 +24,8 @@ INBOX = ROOT / "docs" / "brain-inbox"
 
 TH_REDO = 0.20        # 沿用规则 §5.1：>20% 考虑换起草模型
 TH_FUSE = 0.30        # rounds>2 的任务占比 >30%
+MIN_DRAFT = 20        # §5.1：最小样本 n≥20 才报警
+MIN_ROUNDS = 5        # 轮次样本 <5 不报警（旧测试数据会误报）
 
 
 def _jsonl(p):
@@ -64,7 +66,8 @@ def compute():
     if draft:
         rate = len(redo) / len(draft)
         metrics["redo_draft_rate"] = round(rate, 3)
-        if rate > TH_REDO:
+        metrics["draft_n"] = len(draft)
+        if len(draft) >= MIN_DRAFT and rate > TH_REDO:
             issues.append("REDO_DRAFT %.0f%% > %.0f%%（考虑换起草模型）" % (rate * 100, TH_REDO * 100))
     else:
         metrics["redo_draft_rate"] = None
@@ -83,7 +86,7 @@ def compute():
         metrics["rounds_tasks"] = len(rounds)
         metrics["rounds_over2"] = len(over)
         metrics["fuse_rate"] = round(rate, 3)
-        if rate > TH_FUSE:
+        if len(rounds) >= MIN_ROUNDS and rate > TH_FUSE:
             issues.append("熔断率 %.0f%% > %.0f%%（rounds>2 的任务 %d/%d）"
                           % (rate * 100, TH_FUSE * 100, len(over), len(rounds)))
     else:
