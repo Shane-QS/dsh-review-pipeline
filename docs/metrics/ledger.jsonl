@@ -1,2 +1,4 @@
 {"kind": "judge", "stage": "draft", "model": "anthropic/claude-sonnet-5.5", "task": "T-20261215-06.md", "in_tokens": 622, "out_tokens": 358, "cost": 0.004824, "verdict": "PASS", "code": null, "ts": "2026-12-16T19:22:42"}
 {"kind": "judge", "stage": "plan", "model": "anthropic/claude-sonnet-5.5", "task": "T-20261220-01", "in_tokens": 1473, "out_tokens": 447, "cost": 0.007416, "verdict": "PASS", "code": null, "ts": "2026-12-20T03:46:23"}
+{"kind": "judge", "stage": "draft", "model": "anthropic/claude-sonnet-5.5", "task": "T-20261221-01", "in_tokens": 2449, "out_tokens": 538, "cost": 0.010278, "verdict": "PASS", "code": null, "ts": "2026-12-21T01:34:15"}
+{"kind": "judge", "stage": "plan", "model": "anthropic/claude-sonnet-5.5", "task": "T-20261221-01", "in_tokens": 3148, "out_tokens": 252, "cost": 0.008816, "verdict": "PASS", "code": null, "ts": "2026-12-21T01:34:20"}
