@@ -558,13 +558,14 @@ def main(argv=None):
                                      "total": sum(cc.values())}
 
     # 4) pytest
-    rc, out, err = cmd([PY, "-m", "pytest", "-q", "--tb=short"], cwd=str(repo), timeout=600)
+    rc, out, err = cmd([PY, "-m", "pytest", "-q", "--tb=short", "-rA"], cwd=str(repo), timeout=600)
     full = (out or "") + (("\n" + err) if err else "")
     if rc == 127 or "No module named pytest" in full:
         res["checks"]["pytest"] = {"ok": True, "skipped": True, "detail": "pytest 没装 → SKIP"}
         collected = None
     else:
         failed = [m.group(1) for m in re.finditer(r"^FAILED (\S+)", full, re.M)]
+        res["passed_tests"] = [m.group(1) for m in re.finditer(r"^PASSED (\S+)", full, re.MULTILINE)]
         res["checks"]["pytest"] = {"ok": rc == 0, "skipped": False, "returncode": rc,
                                    "failed": failed[:50], "tail": full.splitlines()[-a.tail:]}
         collected = collect_tests(repo)
@@ -706,6 +707,7 @@ def main(argv=None):
         lines.append("  %-20s %s %s" % (k, s, brief[:300]))
     if q:
         lines.append("[quality] " + "; ".join(q) + " → 建议重写（报主人拍板）")
+    lines.append(f"[assert] PASSED_TESTS: {",".join(res.get('passed_tests') or [])}")
     try:
         import tree_hash
         res["tree"] = tree_hash.worktree_tree(repo)

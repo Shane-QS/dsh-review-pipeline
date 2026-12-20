@@ -53,6 +53,18 @@ def _assert_pass(t):
     return any(line.strip() == "[assert] VERDICT: PASS" for line in t.splitlines())
 
 
+def _toml(p):
+    import tomllib
+    t = _read(p)
+    m = re.search(r"```toml\s*\n(.*?)```", t, re.DOTALL)
+    if not m:
+        return {}
+    try:
+        return tomllib.loads(m.group(1))
+    except ValueError:
+        return {}
+
+
 def _stage_ok(p, stage):
     try:
         return json.loads(_read(p)).get("_stage") == stage
@@ -182,6 +194,14 @@ def check_parent(d):
                     ok_list.append("integration/" + rel)
             else:
                 missing.append("integration/05_review.json 的 verdict 不是 PASS")
+    want = _toml(d / "01_parent.md").get("required_new_tests") or []
+    if want:
+        t = _read(d / "integration" / "04_assert.log")
+        m = re.search(r"\[assert\] PASSED_TESTS:\s*(.*)", t)
+        got = [x.strip() for x in (m.group(1).split(",") if m else []) if x.strip()]
+        miss = [w for w in want if w not in got]
+        if miss:
+            missing.append("integration/04_assert.log 的 PASSED_TESTS 缺: " + ", ".join(miss))
     return ok_list, missing
 
 

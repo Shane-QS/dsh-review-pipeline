@@ -72,3 +72,20 @@ def test_pass_with_skip_is_not_pass(tmp_path):
     (tmp_path / "04_assert.log").write_text("[assert] VERDICT: PASS_WITH_SKIP\n", encoding="utf-8")
     _ok, missing = fc.check_single(tmp_path)
     assert any("VERDICT: PASS" in x for x in missing)
+
+def test_parent_requires_passed_tests(tmp_path):
+    (tmp_path / "00_orig.txt").write_text("orig", encoding="utf-8")
+    (tmp_path / "01_parent.md").write_text(
+        '# p\n```toml\nid = "T-1"\nrequired_new_tests = ["tests/t.py::test_a"]\n```\n', encoding="utf-8")
+    (tmp_path / "03_split.json").write_text(json.dumps({"ok": True}), encoding="utf-8")
+    _pass_json(tmp_path / "03_plan_review.json", "plan")
+    _mk_child(tmp_path / "subtasks" / "S01")
+    (tmp_path / "integration").mkdir()
+    log = tmp_path / "integration" / "04_assert.log"
+    log.write_text(PASS_LOG + "[assert] PASSED_TESTS: tests/t.py::test_a\n", encoding="utf-8")
+    _pass_json(tmp_path / "integration" / "05_review.json", "integration")
+    _ok, missing = fc.check_parent(tmp_path)
+    assert not missing
+    log.write_text(PASS_LOG + "[assert] PASSED_TESTS: tests/t.py::test_b\n", encoding="utf-8")
+    _ok, missing = fc.check_parent(tmp_path)
+    assert any("test_a" in x for x in missing)
