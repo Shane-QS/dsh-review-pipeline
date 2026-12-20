@@ -202,6 +202,8 @@ def check_parent(d):
         miss = [w for w in want if w not in got]
         if miss:
             missing.append("integration/04_assert.log 的 PASSED_TESTS 缺: " + ", ".join(miss))
+    if not (d / "00_kb.md").exists():
+        missing.append("缺 00_kb.md（查库留痕；没查库？）")
     return ok_list, missing
 
 
@@ -227,8 +229,7 @@ def main(argv=None):
             head_tree = (r.stdout or "").strip()
             if th and (r.returncode != 0 or head_tree != th):
                 missing.append("TREE_HASH != HEAD^{tree}（审的与提交的不是同一棵树）")
-        if not (d / "00_kb.md").exists():
-            warnings.append("缺 00_kb.md（查库留痕；没查库？）")
+    
     else:
         ok_list, missing = check_single(d, fast=a.fast)
 

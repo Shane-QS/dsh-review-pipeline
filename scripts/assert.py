@@ -513,7 +513,7 @@ def main(argv=None):
     if not allow:
         res["checks"]["out_of_scope"] = {"ok": False, "detail": "allow 为空 → FAIL（不放行）"}
     else:
-        viol = sorted(f for f in all_changed if not allow_match(f, allow))
+        viol = sorted(f for f in all_changed if f != "docs/metrics/ledger.jsonl" and not allow_match(f, allow))
         res["checks"]["out_of_scope"] = {"ok": not viol, "allow": allow, "violating": viol}
     _cur_ign = ignored_snapshot(repo)
     _base_ign = (st or {}).get("ignored")

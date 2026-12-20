@@ -220,7 +220,7 @@ def main(argv=None):
             if cur in seen:
                 continue
             seen.add(cur)
-            stack += list(by_id[cur].get("depends_on") or [])
+            stack += [d for d in (by_id[cur].get("depends_on") or []) if d in by_id]
         return False
     ids = [k["id"] for k in kids]
     for i in range(len(ids)):

@@ -138,3 +138,9 @@ def test_overlap_no_false_positive():
     assert pc.pat_overlap("src/*.py", "src/*.txt") is False
     assert pc.pat_overlap("src/*.py", "src/test_*.py") is True
     assert pc.pat_overlap("calc.py", "calc.py") is True
+
+def test_depends_on_invalid(tmp_path):
+    c2 = C2.replace('depends_on = ["P-1-01"]', 'depends_on = [""]')
+    rc, res = _run(tmp_path, PARENT, [C1, c2])
+    assert rc == 1
+    assert any("不存在" in x for x in res["problems"])

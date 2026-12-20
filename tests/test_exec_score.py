@@ -70,3 +70,12 @@ def test_live_alert(tmp_path):
     rows = [{"ts": now + "-01T00:00:00", "stage": "review", "task": "T-9", "verdict": "FLAG"}]
     p.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
     assert es.live_alert(path=p) != ""
+
+def test_live_alert_counts_manual_errors(tmp_path):
+    now = es.dt.date.today().strftime("%Y-%m")
+    led = tmp_path / "l.jsonl"
+    led.write_text("", encoding="utf-8")
+    err = tmp_path / "e.jsonl"
+    rows = [{"ts": now + "-01T00:00:00", "month": now, "model": "m", "severity": 2, "note": "x"} for _ in range(3)]
+    err.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    assert es.live_alert(path=led, err_path=err) != ""

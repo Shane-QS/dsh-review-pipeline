@@ -99,6 +99,16 @@ def require_confirm(W):
     return True
 
 
+def parent_started(repo, task_path):
+    d = load_toml(task_path)
+    parent = str(d.get("parent") or "").strip()
+    if not parent:
+        return True, ""
+    if tag_exists(repo, parent):
+        return True, ""
+    return False, f"父单还没 assert --start（缺 tag dsh/{parent}-before）"
+
+
 def tag_exists(repo, tid):
     rc, _, _ = sh(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet",
                    "refs/tags/dsh/%s-before" % tid])
@@ -154,6 +164,10 @@ def cmd_child_draft(a):
 
 def cmd_start(a):
     if not require_confirm(Path(a.child_dir).resolve().parent.parent):
+        return 1
+    _ok, _msg = parent_started(a.repo, Path(a.child_dir) / "02_task.md")
+    if not _ok:
+        print("[sop]", _msg)
         return 1
     rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "assert.py"), "--repo", a.repo,
                        "--task", str(Path(a.child_dir) / "02_task.md"), "--start"])

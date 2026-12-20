@@ -53,3 +53,21 @@ def test_tag_exists(tmp_path):
     assert not sop.tag_exists(str(r), "T1")
     g("tag", "dsh/T1-before")
     assert sop.tag_exists(str(r), "T1")
+
+def test_child_start_requires_parent_tag(tmp_path):
+    import subprocess
+    r = tmp_path / "r"; r.mkdir()
+
+    def g(*a):
+        subprocess.run(["git", "-C", str(r)] + list(a), check=True, capture_output=True)
+
+    g("init", "-q"); g("config", "user.email", "t@e"); g("config", "user.name", "t")
+    (r / "a.txt").write_text("x", encoding="utf-8")
+    g("add", "-A"); g("commit", "-q", "-m", "i")
+    t = tmp_path / "02_task.md"
+    t.write_text('```toml\nid = "C-1"\nparent = "P-1"\n```\n', encoding="utf-8")
+    ok, msg = sop.parent_started(str(r), t)
+    assert not ok and "父单" in msg
+    g("tag", "dsh/P-1-before")
+    ok, msg = sop.parent_started(str(r), t)
+    assert ok
