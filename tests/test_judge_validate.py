@@ -58,3 +58,15 @@ def test_codes_multi():
                            "reason": "x"}, "integration") is not None
     assert judge.validate({"verdict": "PASS", "code": None, "codes": [], "reason": "x"},
                           "integration") is None
+
+def test_issues_multi():
+    obj = {"verdict": "FLAG",
+           "issues": [{"code": "INT_CONFLICT", "reason": "a"}, {"code": "INT_MISSING", "reason": "b"}],
+           "reason": "x"}
+    assert judge.validate(obj, "integration") is None
+    assert obj["codes"] == ["INT_CONFLICT", "INT_MISSING"]
+    assert obj["code"] == "INT_CONFLICT"
+    assert judge.validate({"verdict": "FLAG", "issues": [{"code": "NOPE", "reason": "a"}]},
+                          "integration") is not None
+    assert judge.validate({"verdict": "PASS", "code": None,
+                           "issues": [{"code": "INT_MISSING", "reason": "a"}]}, "integration") is not None

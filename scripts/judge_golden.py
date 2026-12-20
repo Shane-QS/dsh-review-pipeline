@@ -79,8 +79,30 @@ def call(case, model, max_tokens=128000, timeout=120):
             if e.code == 429 and _try < 3:
                 time.sleep(15 * (_try + 1))     # 限流：退避重试
                 continue
+            if 500 <= e.code < 600 and _try < 3:
+                time.sleep(5 * (_try + 1))
+                continue
+            raise
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+            if _try < 3:
+                time.sleep(5 * (_try + 1))
+                continue
             raise
     txt = "".join(c.get("text", "") for c in d.get("content", []) if c.get("type") == "text")
+    if not strip_fence(txt).strip():
+        for _try in range(3):
+            time.sleep(2)
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    d = json.load(r)
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+                continue
+            txt = "".join(c.get("text", "") for c in d.get("content", []) if c.get("type") == "text")
+            if strip_fence(txt).strip():
+                break
+    if not strip_fence(txt).strip():
+        print("[golden] empty text: stop=%r types=%r usage=%r" % (
+            d.get("stop_reason"), [c.get("type") for c in d.get("content", [])], d.get("usage")), file=sys.stderr)
     obj = json.loads(strip_fence(txt))
     err = validate(obj, stage)
     return obj, err, d.get("usage", {})
