@@ -264,6 +264,7 @@ def main(argv=None):
             p = Path(it)
             if p.is_dir():
                 files += [str(x) for x in sorted(p.glob("*.md"))]
+                files += [str(x) for x in sorted(p.glob("*/02_task.md"))]
             elif any(ch in it for ch in "*?["):
                 files += sorted(_glob.glob(it))
             else:

@@ -88,6 +88,7 @@ def collect_children(specs):
         p = Path(item)
         if p.is_dir():
             files += [str(x) for x in sorted(p.glob("*.md"))]
+            files += [str(x) for x in sorted(p.glob("*/02_task.md"))]
             continue
         if any(ch in item for ch in "*?["):
             files += sorted(glob.glob(item))

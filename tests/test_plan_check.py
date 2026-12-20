@@ -120,3 +120,16 @@ def test_no_acceptance(tmp_path):
     rc, res = _run(tmp_path, p, [C1])
     assert rc == 1
     assert any("acceptance" in x for x in res["problems"])
+
+
+def test_children_dir_nested(tmp_path):
+    par = _write(tmp_path, "parent.md", PARENT)
+    for name, txt in (("P-1-01", C1), ("P-1-02", C2)):
+        d = tmp_path / "subtasks" / name
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "02_task.md").write_text(txt, encoding="utf-8")
+    out = tmp_path / "out.json"
+    rc = pc.main(["--parent", par, "--children", str(tmp_path / "subtasks"), "--out", str(out)])
+    assert rc == 0
+    d = json.loads(out.read_text(encoding="utf-8"))
+    assert d["ok"] is True and len(d["children"]) == 2
