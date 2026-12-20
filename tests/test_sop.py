@@ -33,3 +33,23 @@ def test_build_coverage(tmp_path):
 def test_is_pass_exact():
     assert sop.is_pass("[assert] VERDICT: PASS\n")
     assert not sop.is_pass("[assert] VERDICT: PASS_WITH_SKIP\n")
+
+def test_confirm_file(tmp_path):
+    assert not sop.confirm_ok(tmp_path)
+    (tmp_path / "01_confirm.txt").write_text("确认\n", encoding="utf-8")
+    assert sop.confirm_ok(tmp_path)
+
+
+def test_tag_exists(tmp_path):
+    import subprocess
+    r = tmp_path / "r"; r.mkdir()
+
+    def g(*a):
+        subprocess.run(["git", "-C", str(r)] + list(a), check=True, capture_output=True)
+
+    g("init", "-q"); g("config", "user.email", "t@e"); g("config", "user.name", "t")
+    (r / "a.txt").write_text("x", encoding="utf-8")
+    g("add", "-A"); g("commit", "-q", "-m", "init")
+    assert not sop.tag_exists(str(r), "T1")
+    g("tag", "dsh/T1-before")
+    assert sop.tag_exists(str(r), "T1")

@@ -72,6 +72,34 @@ def child_glob(W):
     return str(Path(W) / "subtasks" / "*" / "02_task.md")
 
 
+def confirm_ok(W):
+    p = Path(W) / "01_confirm.txt"
+    try:
+        return p.exists() and bool(p.read_text(encoding="utf-8", errors="replace").strip())
+    except OSError:
+        return False
+
+
+def require_confirm(W):
+    if not confirm_ok(W):
+        print("[sop] 缺 01_confirm.txt（或为空）—— 先让主人确认：sop.py confirm --workdir W --text \"主人确认的原话\"")
+        return False
+    return True
+
+
+def tag_exists(repo, tid):
+    rc, _, _ = sh(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet",
+                   "refs/tags/dsh/%s-before" % tid])
+    return rc == 0
+
+
+def cmd_confirm(a):
+    W = Path(a.workdir).resolve()
+    (W / "01_confirm.txt").write_text(a.text.strip() + "\n", encoding="utf-8")
+    print("[sop] 已记录确认 ->", W / "01_confirm.txt")
+    return 0
+
+
 def cmd_preflight(a):
     repo, W = Path(a.repo).resolve(), Path(a.workdir).resolve()
     rc, out, _ = sh(["git", "-C", str(repo), "status", "--porcelain"])
@@ -111,6 +139,8 @@ def cmd_child_draft(a):
 
 
 def cmd_start(a):
+    if not require_confirm(Path(a.child_dir).resolve().parent.parent):
+        return 1
     rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "assert.py"), "--repo", a.repo,
                        "--task", str(Path(a.child_dir) / "02_task.md"), "--start"])
     print((out or err or "").strip()[-400:])
@@ -119,6 +149,11 @@ def cmd_start(a):
 
 def cmd_gate(a):
     D = Path(a.child_dir).resolve(); repo = a.repo
+    if not require_confirm(D.parent.parent):
+        return 1
+    tid = load_toml(D / "02_task.md").get("id", D.name)
+    if not tag_exists(repo, tid):
+        print("[sop] 还没 assert --start（缺 tag dsh/%s-before）—— 先 start 再改代码" % tid); return 1
     log = D / "04_assert.log"; diff = D / "04_diff.txt"; ctx = D / "05_context.md"
     rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "assert.py"), "--repo", repo,
                        "--task", str(D / "02_task.md"), "--log", str(log), "--emit-diff", str(diff)])
@@ -137,6 +172,10 @@ def cmd_gate(a):
 
 def cmd_commit(a):
     D = Path(a.child_dir).resolve(); repo = a.repo
+    if not require_confirm(D.parent.parent):
+        return 1
+    if not tag_exists(repo, load_toml(D / "02_task.md").get("id", D.name)):
+        print("[sop] 还没 assert --start —— 先 start 再改代码"); return 1
     log = (D / "04_assert.log").read_text(encoding="utf-8", errors="replace")
     m = re.search(r"^\s*changed\s*:\s*(.+)$", log, re.M)
     files = [x.strip() for x in m.group(1).split(",")] if m else []
@@ -189,6 +228,8 @@ def build_coverage(W):
 
 def cmd_integrate(a):
     W = Path(a.workdir).resolve(); repo = a.repo
+    if not require_confirm(W):
+        return 1
     parent = load_toml(W / "01_parent.md").get("id", "parent")
     inter = W / "integration"; inter.mkdir(exist_ok=True)
     rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "assert.py"), "--repo", repo,
@@ -238,11 +279,12 @@ def main(argv=None):
     p = sub.add_parser("commit"); p.add_argument("--repo", required=True); p.add_argument("--child-dir", required=True); p.add_argument("--message", default="")
     p = sub.add_parser("integrate"); p.add_argument("--repo", required=True); p.add_argument("--workdir", required=True)
     p = sub.add_parser("status"); p.add_argument("--workdir", required=True)
+    p = sub.add_parser("confirm"); p.add_argument("--workdir", required=True); p.add_argument("--text", required=True)
     a = ap.parse_args(argv)
 
     fn = {"preflight": cmd_preflight, "plan": cmd_plan, "child-draft": cmd_child_draft,
           "start": cmd_start, "gate": cmd_gate, "commit": cmd_commit,
-          "integrate": cmd_integrate, "status": cmd_status}[a.cmd]
+          "integrate": cmd_integrate, "status": cmd_status, "confirm": cmd_confirm}[a.cmd]
     return fn(a)
 
 
