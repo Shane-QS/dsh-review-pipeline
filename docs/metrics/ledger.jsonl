@@ -62,3 +62,4 @@
 {"kind": "judge", "stage": "plan", "model": "anthropic/claude-sonnet-5.5", "task": "T-20261221-07", "in_tokens": 2500, "out_tokens": 314, "cost": 0.00814, "verdict": "PASS", "code": null, "ts": "2026-12-21T05:18:49"}
 {"kind": "judge", "stage": "draft", "model": "anthropic/claude-sonnet-5.5", "task": "T-20261221-07-01", "in_tokens": 1994, "out_tokens": 720, "cost": 0.011188, "verdict": "PASS", "code": null, "ts": "2026-12-21T05:19:08"}
 {"kind": "judge", "stage": "review", "model": "anthropic/claude-sonnet-5.5", "task": "T-20261221-07-01", "in_tokens": 25089, "out_tokens": 801, "cost": 0.058188, "verdict": "PASS", "code": null, "ts": "2026-12-21T05:20:06"}
+{"kind": "judge", "stage": "integration", "model": "anthropic/claude-sonnet-5.5", "task": "T-20261221-07", "in_tokens": 9281, "out_tokens": 785, "cost": 0.026412, "verdict": "PASS", "code": null, "ts": "2026-12-21T05:20:33"}
