@@ -233,6 +233,7 @@ def main(argv=None):
     ap.add_argument("--context", default="", help="review/integration 可选：附加上下文包（review_pack.py 产出）")
     ap.add_argument("--model", default="anthropic/claude-sonnet-5.5")
     ap.add_argument("--max-tokens", type=int, default=128000)
+    ap.add_argument("--max-input-chars", type=int, default=200000)
     ap.add_argument("--timeout", type=int, default=120)
     ap.add_argument("--max-chars", type=int, default=60000, help="diff 超过这个字符数就 JUDGE_ERROR（请分批）")
     a = ap.parse_args(argv)
@@ -325,6 +326,9 @@ def main(argv=None):
             ctx = Path(a.context).read_text(encoding="utf-8")
             mc = "CTX-" + uuid.uuid4().hex[:12]
             user += (NL + NL + "【附加上下文】" + NL + "<<<" + mc + ">>>" + NL + ctx + NL + "<<<END-" + mc + ">>>")
+    if len(user) > a.max_input_chars:
+        print(f"[judge:{a.stage}] JUDGE_ERROR: 输入太长（{len(user)} > {a.max_input_chars}）——不发给 API")
+        return 4
     try:
         body = {"model": a.model, "max_tokens": a.max_tokens, "system": sysmsg,
                 "messages": [{"role": "user", "content": user}]}

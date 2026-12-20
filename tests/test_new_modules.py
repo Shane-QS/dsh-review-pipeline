@@ -108,3 +108,12 @@ def test_prompt_sha_requires_rules(tmp_path):
         assert "judge-rules" in str(e) or "读不到" in str(e)
     else:
         raise AssertionError("missing rules must raise")
+
+def test_judge_input_limit(tmp_path):
+    import judge
+    t = tmp_path / "task.md"
+    t.write_text('# t\n```toml\nid = "T"\n```\n', encoding="utf-8")
+    o = tmp_path / "orig.txt"
+    o.write_text("orig", encoding="utf-8")
+    rc = judge.main(["--stage", "draft", "--task", str(t), "--orig", str(o), "--max-input-chars", "10"])
+    assert rc == 4
