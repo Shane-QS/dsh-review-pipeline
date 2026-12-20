@@ -67,3 +67,9 @@ python scripts/sop.py status      --workdir W
 ```
 
 脚本干的：判官 JSON 提取（不再把日志混进去）、assert 只认精确 PASS、commit 只加 changed 列表里的文件 + 核对 TREE_HASH + ledger 单独提交、集成自动生成覆盖表。
+## 25. golden 最小 smoke（2026-12-21 主人定）
+
+- goldset = **8 题**：D1 D2（审单）· R2 R6（复核）· P1 P2（拆单）· I1 I4（集成）——每个判官 1 PASS + 1 FLAG
+- 只在改判官配置（prompt / judge-rules / 换模型）时跑：`python scripts/judge_golden.py --k 1`（约 $0.05）
+- **k3 不再默认跑**：只在发版前或主人点名时
+- 其余历史题不再维护

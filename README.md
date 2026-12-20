@@ -174,3 +174,9 @@ python scripts/review_pack.py --repo <repo> --task <任务单> --base <tag> \
 python scripts/judge.py --stage integration --task <父任务单> \
     --diff <合并.diff> --assert-log <集成 assert.log> --context 05_context.md
 ```
+---
+
+## golden 最小 smoke（2026-12-21）
+
+- 题集缩为 **8 题**（D1 D2 / R2 R6 / P1 P2 / I1 I4）
+- 只在改判官配置时跑 `judge_golden.py --k 1`（~$0.05）；k3 只在发版前或主人点名
