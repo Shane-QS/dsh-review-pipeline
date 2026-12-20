@@ -73,3 +73,8 @@ python scripts/sop.py status      --workdir W
 - 只在改判官配置（prompt / judge-rules / 换模型）时跑：`python scripts/judge_golden.py --k 1`（约 $0.05）
 - **k3 不再默认跑**：只在发版前或主人点名时
 - 其余历史题不再维护
+### 两道硬闸（2026-12-21 写进代码）
+
+- **用户确认**：`python scripts/sop.py confirm --workdir W --text "主人确认的原话"` → 写 `W\01_confirm.txt`
+  `start / gate / commit / integrate` 都先查这个文件；没有（或空）→ 拒绝，提示先让主人确认
+- **先 start 再改代码**：`gate / commit` 检查 `refs/tags/dsh/<子单id>-before` 是否存在（`assert --start` 建的）；没有 → 拒绝
