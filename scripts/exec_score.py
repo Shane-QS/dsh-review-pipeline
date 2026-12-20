@@ -47,6 +47,18 @@ def derive(month=None, path=None):
             "score": round(100 * fp / tasks) if tasks else None}
 
 
+def live_alert(month=None, path=None, low=LOW_SCORE, flag_limit=3):
+    """复核判 FLAG 时当场看：当月通过率分 < low 或 当月 FLAG >= flag_limit → ⚠ 文案；否则 ""。"""
+    month = month or dt.date.today().strftime("%Y-%m")
+    d = derive(month, path)
+    if not d["tasks"]:
+        return ""
+    if (d["score"] is not None and d["score"] < low) or d["flags"] >= flag_limit:
+        return (f"⚠ 执行层本月得分 {d['score']}（首轮通过 {d['first_pass']}/{d['tasks']}，"
+                f"FLAG {d['flags']} 次）→ 建议换更高档执行模型")
+    return ""
+
+
 def _load(path=LOG):
     p = Path(path)
     if not p.exists():

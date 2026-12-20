@@ -62,3 +62,11 @@ def test_derive_pass_rate(tmp_path):
     p.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
     d = es.derive(month="2026-12", path=p)
     assert d["tasks"] == 2 and d["first_pass"] == 1 and d["score"] == 50 and d["flags"] == 1
+
+
+def test_live_alert(tmp_path):
+    now = es.dt.date.today().strftime("%Y-%m")
+    p = tmp_path / "ledger.jsonl"
+    rows = [{"ts": now + "-01T00:00:00", "stage": "review", "task": "T-9", "verdict": "FLAG"}]
+    p.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    assert es.live_alert(path=p) != ""

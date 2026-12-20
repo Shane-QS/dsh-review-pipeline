@@ -387,6 +387,14 @@ def main(argv=None):
     obj["_stage"] = a.stage
     print(json.dumps(obj, ensure_ascii=False))
     _lg(obj.get("verdict"), obj.get("code"))
+    if a.stage == "review" and obj.get("verdict") == "FLAG":
+        try:
+            import exec_score
+            msg = exec_score.live_alert()
+            if msg:
+                print(msg)
+        except (ImportError, OSError, ValueError) as e:
+            print("[exec_score] warn:", e)
     return 3 if obj.get("verdict") == "FLAG" else 0
 
 
