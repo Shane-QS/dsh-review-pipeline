@@ -1,4 +1,5 @@
 """exec_score：执行层错误台账/打分/提示 的单测（不联网）。"""
+import json
 import sys
 from pathlib import Path
 
@@ -29,9 +30,12 @@ def test_over_limit_alert(tmp_path):
 
 def test_monthly_review_section(tmp_path):
     import model_review as mr
-    p = tmp_path / "e.jsonl"
-    for _ in range(5):
-        es.add("m9", "x", severity=2, path=p)
+    p = tmp_path / "l.jsonl"
+    rows = [
+        {"ts": "2026-12-21T00:00:00", "stage": "review", "task": "T-1", "verdict": "FLAG"},
+        {"ts": "2026-12-21T00:01:00", "stage": "review", "task": "T-1", "verdict": "PASS"},
+    ]
+    p.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
     txt = "\n".join(mr.exec_section(path=p))
     assert "执行层打分" in txt
     assert "换强模型" in txt and "golden" in txt
@@ -46,3 +50,15 @@ def test_month_filter(tmp_path, capsys):
     assert "| m6 | 1 |" in out
     rc = es.main(["--check", "--path", str(p)])
     assert rc == 0
+
+def test_derive_pass_rate(tmp_path):
+    p = tmp_path / "ledger.jsonl"
+    rows = [
+        {"ts": "2026-12-01T00:00:00", "stage": "review", "task": "T-1", "verdict": "PASS"},
+        {"ts": "2026-12-02T00:00:00", "stage": "review", "task": "T-2", "verdict": "FLAG"},
+        {"ts": "2026-12-02T00:10:00", "stage": "review", "task": "T-2", "verdict": "PASS"},
+        {"ts": "2026-11-02T00:00:00", "stage": "review", "task": "T-9", "verdict": "FLAG"},
+    ]
+    p.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    d = es.derive(month="2026-12", path=p)
+    assert d["tasks"] == 2 and d["first_pass"] == 1 and d["score"] == 50 and d["flags"] == 1

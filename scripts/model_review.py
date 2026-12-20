@@ -49,18 +49,20 @@ def fetch_models():
 
 
 def exec_section(month=None, path=None):
-    """月度报告里的「执行层打分」节（不联网）；低分给换强模型结论。"""
+    """月度报告里的「执行层打分」节（不联网）；用 ledger 复核判定推导的通过率分。"""
     import exec_score
-    p = path or exec_score.LOG
     month = month or dt.date.today().strftime("%Y-%m")
-    lines = ["## 执行层打分", ""]
-    lines += exec_score.report_lines(month, path=p)
-    sc = exec_score.scores(month, p)
-    bad = exec_score.alerts(sc)
-    if bad:
-        lines += ["", "**换强模型**：" + "、".join(bad)
-                  + " 月度分数偏低/错误过多 → 把执行器槽位换成更强模型（候选 openai/gpt-6.1-terra、openai/gpt-6.3-astra）；"
-                  "换模型后需重跑 golden + 回归。"]
+    d = exec_score.derive(month, path)
+    lines = ["## 执行层打分（ledger 复核推导）", ""]
+    if not d["tasks"]:
+        lines.append("(本月无复核记录)")
+        return lines
+    lines.append(f"- 复核子单 {d['tasks']} 个；首轮通过 {d['first_pass']}；FLAG {d['flags']} 次")
+    lines.append(f"- 分数 {d['score']}（= 100 × 首轮通过 / 子单数）")
+    if d["score"] is not None and d["score"] < exec_score.LOW_SCORE:
+        lines += ["", ("**换强模型**：分数 <60 → 把执行器槽位换成更强模型"
+                       "（候选 openai/gpt-6.1-terra、openai/gpt-6.3-astra）；"
+                       "换模型后需重跑 golden + 回归。")]
     return lines
 
 

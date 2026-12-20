@@ -22,6 +22,31 @@ MONTH_ERROR_LIMIT = 5
 SEV_STEP = 10
 
 
+LEDGER = ROOT / "docs" / "metrics" / "ledger.jsonl"
+
+
+def derive(month=None, path=None):
+    """从 ledger 的 review 判定推导执行层通过率分。
+
+    tasks = 有 review 记录的子单数；first_pass = 首条 review 为 PASS 的子单数；
+    score = round(100 * first_pass / tasks)；无数据 → None。
+    """
+    rows = _load(path or LEDGER)
+    by = {}
+    for r in rows:
+        if r.get("stage") != "review":
+            continue
+        if month and str(r.get("ts", ""))[:7] != month:
+            continue
+        tid = r.get("task") or "?"
+        by.setdefault(tid, []).append(r.get("verdict"))
+    tasks = len(by)
+    fp = sum(1 for vs in by.values() if vs and vs[0] == "PASS")
+    flags = sum(1 for vs in by.values() for v in vs if v == "FLAG")
+    return {"tasks": tasks, "first_pass": fp, "flags": flags,
+            "score": round(100 * fp / tasks) if tasks else None}
+
+
 def _load(path=LOG):
     p = Path(path)
     if not p.exists():
