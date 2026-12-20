@@ -47,6 +47,11 @@ def _verdict_pass(p):
         return False
 
 
+def _assert_pass(t):
+    """assert 日志里要有一行精确等于 '[assert] VERDICT: PASS'（PASS_WITH_SKIP 不算）。"""
+    return any(line.strip() == "[assert] VERDICT: PASS" for line in t.splitlines())
+
+
 def check_single(d, fast=False):
     """查一个v1单件目录；返回 (ok_list, missing)。"""
     missing, ok_list = [], []
@@ -84,7 +89,7 @@ def check_single(d, fast=False):
     p = need("04_assert.log", "assert 日志")
     if p:
         t = _read(p)
-        if "[assert] VERDICT: PASS" in t:
+        if _assert_pass(t):
             ok_list.append("04_assert.log")
         else:
             missing.append("04_assert.log 里没有 '[assert] VERDICT: PASS'")
@@ -142,7 +147,7 @@ def check_parent(d):
         if not p:
             continue
         if kind == "assert":
-            if "[assert] VERDICT: PASS" in _read(p):
+            if _assert_pass(_read(p)):
                 ok_list.append("integration/" + rel)
             else:
                 missing.append("integration/04_assert.log 里没有 '[assert] VERDICT: PASS'")

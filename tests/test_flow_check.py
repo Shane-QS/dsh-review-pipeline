@@ -59,3 +59,10 @@ def test_parent_missing_split(tmp_path):
     (tmp_path / "subtasks").mkdir()
     ok, missing = fc.check_parent(tmp_path)
     assert any("03_split.json" in x for x in missing)
+
+
+def test_pass_with_skip_is_not_pass(tmp_path):
+    _mk_child(tmp_path)
+    (tmp_path / "04_assert.log").write_text("[assert] VERDICT: PASS_WITH_SKIP\n", encoding="utf-8")
+    _ok, missing = fc.check_single(tmp_path)
+    assert any("VERDICT: PASS" in x for x in missing)
