@@ -117,3 +117,13 @@ def test_judge_input_limit(tmp_path):
     o.write_text("orig", encoding="utf-8")
     rc = judge.main(["--stage", "draft", "--task", str(t), "--orig", str(o), "--max-input-chars", "10"])
     assert rc == 4
+
+def test_judge_inputs_of(tmp_path):
+    from types import SimpleNamespace
+
+    import judge
+    o = tmp_path / "orig.txt"
+    o.write_text("orig", encoding="utf-8")
+    a = SimpleNamespace(model="m", diff=None, assert_log=None, orig=str(o))
+    d = judge.inputs_of(a, "task")
+    assert d["model"] == "m" and "task_sha" in d and "orig_sha" in d

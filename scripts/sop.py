@@ -53,6 +53,14 @@ def extract_json(text):
     return None
 
 
+def tree_matches(repo, log_text):
+    m = re.search(r"\[assert\] TREE_HASH:\s*([0-9a-f]{40})", log_text)
+    if not m:
+        return False
+    rc, _, _ = sh([PY, "-X", "utf8", str(SCRIPTS / "tree_hash.py"), "--repo", str(repo), "--expect", m.group(1)])
+    return rc == 0
+
+
 def is_pass_json(p):
     try:
         return json.loads(Path(p).read_text(encoding="utf-8")).get("verdict") == "PASS"
@@ -107,10 +115,15 @@ def child_glob(W):
 
 
 def confirm_ok(W):
+    import hashlib
     p = Path(W) / "01_confirm.txt"
     try:
-        return p.exists() and bool(p.read_text(encoding="utf-8", errors="replace").strip())
-    except OSError:
+        rec = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(rec, dict) or not str(rec.get("text", "")).strip():
+            return False
+        sha = hashlib.sha256((Path(W) / "01_parent.md").read_bytes()).hexdigest()
+        return rec.get("parent_sha") == sha
+    except (OSError, ValueError):
         return False
 
 
@@ -138,8 +151,12 @@ def tag_exists(repo, tid):
 
 
 def cmd_confirm(a):
+    import hashlib
     W = Path(a.workdir).resolve()
-    (W / "01_confirm.txt").write_text(a.text.strip() + "\n", encoding="utf-8")
+    pp = W / "01_parent.md"
+    sha = hashlib.sha256(pp.read_bytes()).hexdigest() if pp.exists() else ""
+    rec = {"text": a.text.strip(), "parent_sha": sha}
+    (W / "01_confirm.txt").write_text(json.dumps(rec, ensure_ascii=False) + "\n", encoding="utf-8")
     print("[sop] 已记录确认 ->", W / "01_confirm.txt")
     return 0
 
@@ -240,6 +257,16 @@ def cmd_commit(a):
         print("[sop] assert 日志里没有 changed 列表"); return 1
     tid = load_toml(D / "02_task.md").get("id", D.name)
     msg = a.message or str(tid)
+    _lp = Path(repo) / "docs" / "metrics" / "ledger.jsonl"
+    _saved = _lp.read_bytes() if _lp.exists() else None
+    _dirty = sh(["git", "-C", repo, "status", "--porcelain", "--", "docs/metrics/ledger.jsonl"])[1].strip()
+    if _dirty:
+        sh(["git", "-C", repo, "checkout", "--", "docs/metrics/ledger.jsonl"])
+    _ok = tree_matches(repo, log)
+    if _dirty and _saved is not None:
+        _lp.write_bytes(_saved)
+    if not _ok:
+        print("[sop] worktree tree != assert 日志 TREE_HASH —— 拒绝提交"); return 1
     rc, out, err = sh(["git", "-C", repo, "add", "--"] + files)
     if rc != 0:
         print("[sop] git add 失败:", (err or out)[:300]); return 1

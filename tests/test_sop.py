@@ -36,7 +36,10 @@ def test_is_pass_exact():
 
 def test_confirm_file(tmp_path):
     assert not sop.confirm_ok(tmp_path)
-    (tmp_path / "01_confirm.txt").write_text("确认\n", encoding="utf-8")
+    import hashlib
+    (tmp_path / "01_parent.md").write_text("p", encoding="utf-8")
+    (tmp_path / "01_confirm.txt").write_text(
+        json.dumps({"text": "ok", "parent_sha": hashlib.sha256(b"p").hexdigest()}), encoding="utf-8")
     assert sop.confirm_ok(tmp_path)
 
 
@@ -90,3 +93,36 @@ def test_preflight_requires_kb(tmp_path):
     assert not sop.kb_ok(tmp_path)
     (tmp_path / "00_kb.md").write_text("kb", encoding="utf-8")
     assert sop.kb_ok(tmp_path)
+
+
+def test_commit_tree_hash_before_commit(tmp_path):
+    import subprocess
+    import sys
+    from pathlib import Path as _P
+    r = tmp_path / "r"; r.mkdir()
+
+    def g(*a):
+        subprocess.run(["git", "-C", str(r)] + list(a), check=True, capture_output=True)
+
+    g("init", "-q"); g("config", "user.email", "t@e"); g("config", "user.name", "t")
+    (r / "a.txt").write_text("x", encoding="utf-8")
+    g("add", "-A"); g("commit", "-q", "-m", "i")
+    sys.path.insert(0, str(_P(__file__).resolve().parent.parent / "scripts"))
+    import tree_hash
+    h = tree_hash.worktree_tree(r)
+    log = f"[assert] TREE_HASH: {h}\n"
+    assert sop.tree_matches(str(r), log)
+    (r / "a.txt").write_text("y", encoding="utf-8")
+    assert not sop.tree_matches(str(r), log)
+
+
+def test_confirm_binds_parent_sha(tmp_path):
+    import hashlib
+    (tmp_path / "01_parent.md").write_text("p1", encoding="utf-8")
+    (tmp_path / "01_confirm.txt").write_text(json.dumps({"text": "ok", "parent_sha": "bad"}), encoding="utf-8")
+    assert not sop.confirm_ok(tmp_path)
+    (tmp_path / "01_confirm.txt").write_text(
+        json.dumps({"text": "ok", "parent_sha": hashlib.sha256(b"p1").hexdigest()}), encoding="utf-8")
+    assert sop.confirm_ok(tmp_path)
+    (tmp_path / "01_parent.md").write_text("p2", encoding="utf-8")
+    assert not sop.confirm_ok(tmp_path)

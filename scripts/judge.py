@@ -201,6 +201,20 @@ def _task_id(txt, fallback):
     return fallback
 
 
+def inputs_of(a, task):
+    import hashlib
+    d = {"task_sha": hashlib.sha256(task.encode("utf-8")).hexdigest(),
+         "model": a.model, "prompt_sha": prompt_sha()}
+    for k, attr in (("diff_sha", "diff"), ("log_sha", "assert_log"), ("orig_sha", "orig")):
+        p = getattr(a, attr, None)
+        if p:
+            try:
+                d[k] = hashlib.sha256(Path(p).read_bytes()).hexdigest()
+            except OSError:
+                pass
+    return d
+
+
 def prompt_sha(rules_path=None):
     """判官输入指纹 = 4 个 SYS prompt + 硬规矩清单文件内容。读不到 rules → 报错（不再静默空串）。"""
     import hashlib
@@ -358,12 +372,12 @@ def main(argv=None):
     u = d.get("usage", {})
     print("[judge:%s] stop=%s out=%s cost=$%s" % (a.stage, d.get("stop_reason"), u.get("output_tokens"), u.get("cost")))
 
-    def _lg(verdict=None, code=None):
+    def _lg(verdict=None, code=None, out_sha=None):
         try:
             import ledger
             ledger.log(kind="judge", stage=a.stage, model=a.model, task=_task_id(task, Path(a.task).name),
                        in_tokens=u.get("input_tokens"), out_tokens=u.get("output_tokens"),
-                       cost=u.get("cost"), verdict=verdict, code=code)
+                       cost=u.get("cost"), verdict=verdict, code=code, out_sha=out_sha)
         except Exception as e:
             print("[ledger] warn:", e)
 
@@ -385,11 +399,11 @@ def main(argv=None):
         return 4
 
     obj["_stage"] = a.stage
-    import hashlib
-    obj["_inputs"] = {"task_sha": hashlib.sha256(task.encode("utf-8")).hexdigest(),
-                      "model": a.model, "prompt_sha": prompt_sha()}
+    obj["_inputs"] = inputs_of(a, task)
     print(json.dumps(obj, ensure_ascii=False))
-    _lg(obj.get("verdict"), obj.get("code"))
+    import hashlib as _hs
+    _out = json.dumps(obj, ensure_ascii=False, sort_keys=True)
+    _lg(obj.get("verdict"), obj.get("code"), _hs.sha256(_out.encode("utf-8")).hexdigest())
     if a.stage == "review" and obj.get("verdict") == "FLAG":
         try:
             import exec_score
