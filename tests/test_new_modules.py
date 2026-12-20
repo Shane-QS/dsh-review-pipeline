@@ -85,6 +85,24 @@ def test_review_pack(tmp_path):
     assert "变更清单" in txt and "def sub" in txt and "test_sub" in txt
 
 
+def test_review_pack_includes_orig(tmp_path):
+    repo = mk_repo(tmp_path)
+    work = tmp_path / "W"
+    task = work / "subtasks" / "S" / "02_task.md"
+    task.parent.mkdir(parents=True)
+    task.write_text("子任务", encoding="utf-8")
+    orig = "主人原话：复核上下文应包含此内容"
+    (work / "00_orig.txt").write_text(orig, encoding="utf-8")
+    log = tmp_path / "assert.log"
+    log.write_text("PASS\n", encoding="utf-8")
+    out = tmp_path / "ctx.md"
+
+    rc = rp.main(["--repo", str(repo), "--task", str(task), "--base", "HEAD",
+                  "--assert-log", str(log), "--out", str(out)])
+    assert rc == 0
+    assert orig in out.read_text(encoding="utf-8")
+
+
 def test_isolate_patch_excludes_meta(tmp_path):
     repo = mk_repo(tmp_path)
     g(repo, "tag", "dsh/T2-before")

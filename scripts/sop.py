@@ -339,7 +339,7 @@ def cmd_gate(a):
         return 1
     sh([PY, "-X", "utf8", str(SCRIPTS / "review_pack.py"), "--repo", repo,
         "--task", str(D / "02_task.md"), "--base", "dsh/%s-before" % tid,
-        "--assert-log", str(log), "--out", str(ctx)])
+        "--assert-log", str(log), "--out", str(ctx), "--orig-dir", str(D.parent.parent)])
     rc, obj = judge_json(["--stage", "review", "--task", str(D / "02_task.md"),
                           "--diff", str(diff), "--assert-log", str(log),
                           "--context", str(ctx)], D / "05_review.json")

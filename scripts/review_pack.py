@@ -27,9 +27,9 @@ def sh(repo, *args, timeout=120):
 
 
 def find_orig(task_path, orig_dir=""):
-    """找 00_orig.txt：先任务单同目录的 ../00_orig.txt，再 --orig-dir 目录；如存在返回 (path, text)。"""
+    """找 00_orig.txt：先任务单上一级和上两级，再 --orig-dir 目录；如存在返回 (path, text)。"""
     tp = Path(task_path)
-    cands = [tp.parent.parent / "00_orig.txt"]
+    cands = [tp.parent.parent / "00_orig.txt", tp.parent.parent.parent / "00_orig.txt"]
     if str(orig_dir).strip():
         cands.append(Path(orig_dir) / "00_orig.txt")
     for c in cands:
@@ -49,7 +49,7 @@ def main(argv=None):
     ap.add_argument("--diff", default="")
     ap.add_argument("--assert-log", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--orig-dir", default="", help="00_orig.txt 所在目录（缺省用任务单同级 ../00_orig.txt）")
+    ap.add_argument("--orig-dir", default="", help="00_orig.txt 所在目录（缺省查找任务单上一级和上两级）")
     ap.add_argument("--max-diff", type=int, default=20000)
     ap.add_argument("--max-test-chars", type=int, default=6000)
     a = ap.parse_args(argv)
