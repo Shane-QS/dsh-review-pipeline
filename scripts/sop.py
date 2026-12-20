@@ -1,0 +1,245 @@
+# -*- coding: utf-8 -*-
+"""sop.py — 调度官 SOP 的「固定流程」写成代码。
+
+用法（在 dsh-review-pipeline 仓库里跑）：
+  python scripts/sop.py preflight --repo R --workdir W
+  python scripts/sop.py plan       --workdir W
+  python scripts/sop.py child-draft --workdir W --child T-xxxx-01
+  python scripts/sop.py start      --repo R --child-dir D
+  python scripts/sop.py gate       --repo R --child-dir D
+  python scripts/sop.py commit     --repo R --child-dir D [--message M]
+  python scripts/sop.py integrate  --repo R --workdir W
+  python scripts/sop.py status     --workdir W
+
+W = 工件目录（repo 外），结构：
+  W/00_orig.txt  W/01_parent.md  W/03_split.json ...
+  W/subtasks/<child>/01_orig.txt 02_task.md 03_draft.json 04_assert.log 04_diff.txt 05_context.md 05_review.json
+  W/integration/04_assert.log 04_diff.txt 05_coverage.md 05_review.json
+"""
+import argparse
+import json
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS = ROOT / "scripts"
+PY = sys.executable
+
+
+def sh(args, cwd=None):
+    r = subprocess.run(args, cwd=cwd, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    return r.returncode, (r.stdout or ""), (r.stderr or "")
+
+
+def load_toml(path):
+    txt = Path(path).read_text(encoding="utf-8", errors="replace")
+    m = re.search(r"```toml\s*\n(.*?)```", txt, re.S)
+    return tomllib.loads(m.group(1)) if m else {}
+
+
+def extract_json(text):
+    dec = json.JSONDecoder()
+    for i, ch in enumerate(text):
+        if ch == "{":
+            try:
+                obj, _ = dec.raw_decode(text[i:])
+                return obj
+            except Exception:
+                continue
+    return None
+
+
+def judge_json(args, out_path):
+    rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "judge.py")] + args)
+    obj = extract_json(out)
+    if obj is None:
+        print("[sop] judge 无可解析 JSON: rc=%s %s" % (rc, (err or out)[:300]))
+        return rc or 4, None
+    Path(out_path).write_text(json.dumps(obj, ensure_ascii=False, indent=1), encoding="utf-8")
+    return rc, obj
+
+
+def child_glob(W):
+    return str(Path(W) / "subtasks" / "*" / "02_task.md")
+
+
+def cmd_preflight(a):
+    repo, W = Path(a.repo).resolve(), Path(a.workdir).resolve()
+    rc, out, _ = sh(["git", "-C", str(repo), "status", "--porcelain"])
+    if out.strip():
+        print("[sop] 工作区不干净：\n" + out.strip()[:600]); return 1
+    for f in ("00_orig.txt", "01_parent.md"):
+        if not (W / f).exists():
+            print("[sop] 缺", W / f); return 1
+    rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "plan_check.py"),
+                       "--parent", str(W / "01_parent.md"),
+                       "--children", child_glob(W),
+                       "--out", str(W / "03_split.json")])
+    print((out or "").strip() or (err or "").strip())
+    return rc
+
+
+def cmd_plan(a):
+    W = Path(a.workdir).resolve()
+    rules = ROOT / "docs" / "judge-rules.md"
+    rc1, o1 = judge_json(["--stage", "draft", "--task", str(W / "01_parent.md"),
+                          "--orig", str(W / "00_orig.txt"), "--rules", str(rules)],
+                         W / "03_parent_draft.json")
+    rc2, o2 = judge_json(["--stage", "plan", "--task", str(W / "01_parent.md"),
+                          "--children", child_glob(W)], W / "03_plan_review.json")
+    print("[sop] parent draft:", (o1 or {}).get("verdict"), " plan:", (o2 or {}).get("verdict"))
+    return 0 if (o1 or {}).get("verdict") == "PASS" and (o2 or {}).get("verdict") == "PASS" else 1
+
+
+def cmd_child_draft(a):
+    W = Path(a.workdir).resolve(); D = W / "subtasks" / a.child
+    if not (D / "01_orig.txt").exists():
+        print("[sop] 缺", D / "01_orig.txt"); return 1
+    rc, obj = judge_json(["--stage", "draft", "--task", str(D / "02_task.md"),
+                          "--orig", str(D / "01_orig.txt")], D / "03_draft.json")
+    print("[sop] child draft:", a.child, (obj or {}).get("verdict"))
+    return 0 if (obj or {}).get("verdict") == "PASS" else 1
+
+
+def cmd_start(a):
+    rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "assert.py"), "--repo", a.repo,
+                       "--task", str(Path(a.child_dir) / "02_task.md"), "--start"])
+    print((out or err or "").strip()[-400:])
+    return rc
+
+
+def cmd_gate(a):
+    D = Path(a.child_dir).resolve(); repo = a.repo
+    log = D / "04_assert.log"; diff = D / "04_diff.txt"; ctx = D / "05_context.md"
+    rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "assert.py"), "--repo", repo,
+                       "--task", str(D / "02_task.md"), "--log", str(log), "--emit-diff", str(diff)])
+    if "[assert] VERDICT: PASS" not in out or rc != 0:
+        print("[sop] assert 没过:\n", (out or err)[-800:]); return 1
+    tid = load_toml(D / "02_task.md").get("id", D.name)
+    sh([PY, "-X", "utf8", str(SCRIPTS / "review_pack.py"), "--repo", repo,
+        "--task", str(D / "02_task.md"), "--base", "dsh/%s-before" % tid,
+        "--assert-log", str(log), "--out", str(ctx)])
+    rc, obj = judge_json(["--stage", "review", "--task", str(D / "02_task.md"),
+                          "--diff", str(diff), "--assert-log", str(log),
+                          "--context", str(ctx)], D / "05_review.json")
+    print("[sop] review:", (obj or {}).get("verdict"))
+    return 0 if (obj or {}).get("verdict") == "PASS" else 3
+
+
+def cmd_commit(a):
+    D = Path(a.child_dir).resolve(); repo = a.repo
+    log = (D / "04_assert.log").read_text(encoding="utf-8", errors="replace")
+    m = re.search(r"^\s*changed\s*:\s*(.+)$", log, re.M)
+    files = [x.strip() for x in m.group(1).split(",")] if m else []
+    files = [f for f in files if f and f != "(none)"]
+    if not files:
+        print("[sop] assert 日志里没有 changed 列表"); return 1
+    tid = load_toml(D / "02_task.md").get("id", D.name)
+    msg = a.message or ("%s: %s" % (tid, tid))
+    rc, out, err = sh(["git", "-C", repo, "add", "--"] + files)
+    if rc != 0:
+        print("[sop] git add 失败:", (err or out)[:300]); return 1
+    rc, out, err = sh(["git", "-C", repo, "-c", "user.name=kit", "-c", "user.email=kit@local",
+                       "commit", "-q", "-m", msg])
+    if rc != 0:
+        print("[sop] commit 失败:", (err or out)[:300]); return 1
+    h = re.search(r"\[assert\] TREE_HASH:\s*(\S+)", log)
+    if h:
+        rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "tree_hash.py"), "--repo", repo,
+                           "--expect", h.group(1), "--head"])
+        if rc != 0:
+            print("[sop] tree_hash 不一致:", (out or err)[:200]); return 1
+    rc, out, _ = sh(["git", "-C", repo, "status", "--porcelain", "--", "docs/metrics/ledger.jsonl"])
+    if out.strip():
+        sh(["git", "-C", repo, "add", "--", "docs/metrics/ledger.jsonl"])
+        sh(["git", "-C", repo, "-c", "user.name=kit", "-c", "user.email=kit@local",
+            "commit", "-q", "-m", "ledger: %s" % tid])
+    print("[sop] committed:", tid, "| tree OK" if h else "")
+    return 0
+
+
+def build_coverage(W):
+    W = Path(W)
+    lines = ["# 覆盖表（父验收 → 子单 → 复核 → 测试）", "",
+             "| 子单 | covers | 复核 | 新测试 |", "|---|---|---|---|"]
+    for d in sorted((W / "subtasks").iterdir()):
+        if not d.is_dir() or not (d / "02_task.md").exists():
+            continue
+        td = load_toml(d / "02_task.md")
+        v = "?"
+        if (d / "05_review.json").exists():
+            try:
+                v = json.loads((d / "05_review.json").read_text(encoding="utf-8")).get("verdict", "?")
+            except Exception:
+                v = "?"
+        lines.append("| %s | %s | %s | %s |" % (
+            td.get("id", d.name), ", ".join(td.get("covers") or []), v,
+            ", ".join(td.get("required_new_tests") or [])))
+    return "\n".join(lines) + "\n"
+
+
+def cmd_integrate(a):
+    W = Path(a.workdir).resolve(); repo = a.repo
+    parent = load_toml(W / "01_parent.md").get("id", "parent")
+    inter = W / "integration"; inter.mkdir(exist_ok=True)
+    rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "assert.py"), "--repo", repo,
+                       "--task", str(W / "01_parent.md"), "--log", str(inter / "04_assert.log"),
+                       "--emit-diff", str(inter / "04_diff.txt")])
+    if "[assert] VERDICT: PASS" not in out or rc != 0:
+        print("[sop] 集成 assert 没过:\n", (out or err)[-800:]); return 1
+    cov = inter / "05_coverage.md"
+    cov.write_text(build_coverage(W), encoding="utf-8")
+    rc, obj = judge_json(["--stage", "integration", "--task", str(W / "01_parent.md"),
+                          "--diff", str(inter / "04_diff.txt"),
+                          "--assert-log", str(inter / "04_assert.log"),
+                          "--context", str(cov)], inter / "05_review.json")
+    print("[sop] integration:", (obj or {}).get("verdict"))
+    if (obj or {}).get("verdict") != "PASS":
+        return 3
+    rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "flow_check.py"), "--tid", parent,
+                       "--parent", "--dir", str(W)])
+    print(out or err)
+    return rc
+
+
+def cmd_status(a):
+    W = Path(a.workdir).resolve()
+    for d in sorted((W / "subtasks").glob("*")):
+        if not d.is_dir():
+            continue
+        v = "-"
+        if (d / "05_review.json").exists():
+            try:
+                v = json.loads((d / "05_review.json").read_text(encoding="utf-8")).get("verdict")
+            except Exception:
+                v = "?"
+        print(d.name, "review=", v, "assert=", (d / "04_assert.log").exists())
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("preflight"); p.add_argument("--repo", required=True); p.add_argument("--workdir", required=True)
+    p = sub.add_parser("plan"); p.add_argument("--workdir", required=True)
+    p = sub.add_parser("child-draft"); p.add_argument("--workdir", required=True); p.add_argument("--child", required=True)
+    p = sub.add_parser("start"); p.add_argument("--repo", required=True); p.add_argument("--child-dir", required=True)
+    p = sub.add_parser("gate"); p.add_argument("--repo", required=True); p.add_argument("--child-dir", required=True)
+    p = sub.add_parser("commit"); p.add_argument("--repo", required=True); p.add_argument("--child-dir", required=True); p.add_argument("--message", default="")
+    p = sub.add_parser("integrate"); p.add_argument("--repo", required=True); p.add_argument("--workdir", required=True)
+    p = sub.add_parser("status"); p.add_argument("--workdir", required=True)
+    a = ap.parse_args(argv)
+
+    fn = {"preflight": cmd_preflight, "plan": cmd_plan, "child-draft": cmd_child_draft,
+          "start": cmd_start, "gate": cmd_gate, "commit": cmd_commit,
+          "integrate": cmd_integrate, "status": cmd_status}[a.cmd]
+    return fn(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -51,3 +51,19 @@
 - `judge.py` 加 `--out <file>`：直接写纯 JSON（省掉手动清洗）
 - `assert.py` 容忍 ledger 变化（或 ledger 挪出仓库）——现在靠 SOP 手工 commit
 - SYS_INTEGRATION 加「同时命中多类时优先级」+ golden 题只考一类
+
+## 怎么跑（`scripts/sop.py` 把上面的固定步骤写成代码）
+
+```powershell
+python scripts/sop.py preflight   --repo R --workdir W        # 干净树检查 + plan_check
+python scripts/sop.py plan        --workdir W                 # 父单审单 + 拆单判官
+python scripts/sop.py child-draft --workdir W --child C       # 子单审单
+python scripts/sop.py start       --repo R --child-dir W\subtasks\C   # assert --start
+#   （执行器改代码）
+python scripts/sop.py gate        --repo R --child-dir W\subtasks\C   # assert + review_pack + 复核
+python scripts/sop.py commit      --repo R --child-dir W\subtasks\C   # allow 内 add/commit + 树哈希核对 + ledger
+python scripts/sop.py integrate   --repo R --workdir W        # 父 assert + 覆盖表 + 集成判官 + flow_check
+python scripts/sop.py status      --workdir W
+```
+
+脚本干的：判官 JSON 提取（不再把日志混进去）、assert 只认精确 PASS、commit 只加 changed 列表里的文件 + 核对 TREE_HASH + ledger 单独提交、集成自动生成覆盖表。
