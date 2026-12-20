@@ -1,0 +1,53 @@
+# 调度官 SOP（T-20261221 定，第一个真 pilot 撞出来的）
+
+> 一句话：**先 start 再动手；判官一跑就收账；allow 先对齐；集成前先对父 allow。**
+
+## 0. 开工前（父单）
+- [ ] `git status --short` 必须是空（脏了先处理：ledger 单独 commit / 其它清掉）
+- [ ] 写 `00_orig.txt`（主人原话，逐字）
+- [ ] `kb_lookup.py` 查库 → `00_kb.md`（写父单前必做；不做的话 flow_check 会 WARN）
+- [ ] 写 `01_parent.md`：acceptance A1..An、父 allow、required_new_tests
+- [ ] 写子单（`subtasks/<子id>/02_task.md`）：covers / depends_on / allow / required_new_tests
+- [ ] 检查 allow：**父 allow 要能盖住所有子单允许的文件**（包括会顺手改的脚本、golden 文件、ledger）
+- [ ] `plan_check.py --parent ... --children "<subtasks>/*/02_task.md" --out 03_split.json`
+- [ ] `judge.py --stage draft --task 01_parent.md --orig 00_orig.txt --rules docs/judge-rules.md` → `03_parent_draft.json`
+- [ ] `judge.py --stage plan --task 01_parent.md --children ...` → `03_plan_review.json`
+- [ ] **用户确认一次**
+
+## 1. 父单基线
+- [ ] `assert.py --repo R --task 01_parent.md --start`（在改任何代码之前）
+
+## 2. 每个子单
+- [ ] 写 `01_orig.txt`（子单原话片段）
+- [ ] `judge.py --stage draft` → `03_draft.json`
+- [ ] `assert.py --task <sub.md> --start`  ← **必须先于任何改动**
+- [ ] 执行器改代码（只在 allow 内）
+- [ ] `assert.py --task <sub.md> --log 04_assert.log --emit-diff 04_diff.txt`
+- [ ] `review_pack.py ... --out 05_context.md`
+- [ ] `judge.py --stage review --task ... --diff ... --assert-log ... --context ...` → `05_review.json`
+- [ ] 判官 PASS 后：
+  - [ ] `git add` 只加 allow 内的文件 → commit
+  - [ ] `tree_hash.py --repo . --expect <TREE_HASH> --head` 核对
+  - [ ] 然后单独 `git add docs/metrics/ledger.jsonl` → commit（ledger 不算子单改动）
+- [ ] FLAG / assert FAIL → 换模型 Round2（回滚）；JUDGE_ERROR → 停，报人
+
+## 3. 收尾（集成）
+- [ ] 父 allow 要包含：**所有子单 allow 的并集 + docs/golden/* + docs/metrics/ledger.jsonl**
+- [ ] 如有新增/漏项：改任务单 → `assert.py --task ... --relock` → 重跑 plan_check
+- [ ] `assert.py --task 01_parent.md --log integration/04_assert.log --emit-diff integration/04_diff.txt`
+- [ ] 写覆盖表 `integration/05_coverage.md`
+- [ ] `judge.py --stage integration --task 01_parent.md --diff ... --assert-log ... --context ...` → `integration/05_review.json`
+- [ ] `flow_check.py --tid <parent> --parent --dir <工件目录>`
+
+## 4. 判官/配置纪律（这几条踩过）
+- **判官输出混日志**：`[judge:stage] stop=...` 会先打一行；保存成 JSON 文件时只保留 `{...}` 那个对象（或先重定向到 .txt 再提取）→ 否则 flow_check 判"不是合法 JSON"
+- **判官写 ledger**：每次 draft/review/integration 调用后，ledger.jsonl 会脏 → 下一 `assert --start` 会被拒 → 当场单独 commit ledger
+- **改判官输入指纹（prompt / judge-rules / 题集）**：必须 `judge_golden.py --k 3`（22/22）刷新 latest；没过不许手动改 latest
+- **golden 掉分**：先判断「判官退化」还是「题有歧义」。**一题只考一类硬伤**；歧义题要修（补 diff 等）再重跑
+- **任务单改了**：`--relock`（记原因）+ 必要的话重跑 draft/plan
+- **JUDGE_ERROR(exit 4)**：停机报人，不进 Round2、不自动重试
+
+## 5. 还没做成的「办法」（P1/P2 待办）
+- `judge.py` 加 `--out <file>`：直接写纯 JSON（省掉手动清洗）
+- `assert.py` 容忍 ledger 变化（或 ledger 挪出仓库）——现在靠 SOP 手工 commit
+- SYS_INTEGRATION 加「同时命中多类时优先级」+ golden 题只考一类
