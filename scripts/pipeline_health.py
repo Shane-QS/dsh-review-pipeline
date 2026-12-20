@@ -105,17 +105,19 @@ def compute():
                 import judge
                 cur = judge.prompt_sha()
                 gcount = len(json.loads(GOLDEN.read_text(encoding="utf-8")))
-            except Exception:
+            except Exception as e:
                 cur = None
                 gcount = -1
+                issues.append(f"golden 新鲜度无法判定（读 judge-rules/题集失败）：{str(e)[:120]}")
             fresh = (d.get("prompt_sha") == cur) and \
                     (d.get("golden_sha") == hashlib.sha256(GOLDEN.read_bytes()).hexdigest()) and \
                     (d.get("ok") == d.get("n")) and (d.get("n") == gcount)
             metrics["golden_fresh"] = bool(fresh)
             if not fresh:
                 issues.append("golden 过期：prompt 或题集变了，最新结果不代表当前配置（重跑 judge_golden --k 3）")
-        except Exception:
+        except Exception as e:
             metrics["golden_fresh"] = None
+            issues.append(f"读 docs/golden/latest.json 失败：{str(e)[:120]}")
     else:
         issues.append("没有 docs/golden/latest.json（还没跑过 golden）")
 

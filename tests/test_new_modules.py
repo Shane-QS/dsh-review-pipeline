@@ -98,3 +98,13 @@ def test_isolate_patch_excludes_meta(tmp_path):
     files = [l.split(" b/", 1)[1].strip() for l in txt.splitlines() if l.startswith("diff --git ")]
     assert ".isolate.json" not in txt
     assert files == ["calc.py"]
+
+
+def test_prompt_sha_requires_rules(tmp_path):
+    import judge
+    try:
+        judge.prompt_sha(tmp_path / "nope.md")
+    except RuntimeError as e:
+        assert "judge-rules" in str(e) or "读不到" in str(e)
+    else:
+        raise AssertionError("missing rules must raise")

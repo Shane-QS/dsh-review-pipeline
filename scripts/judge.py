@@ -201,14 +201,14 @@ def _task_id(txt, fallback):
     return fallback
 
 
-def prompt_sha():
-    """判官输入指纹 = 4 个 SYS prompt + 硬规矩清单文件内容。"""
+def prompt_sha(rules_path=None):
+    """判官输入指纹 = 4 个 SYS prompt + 硬规矩清单文件内容。读不到 rules → 报错（不再静默空串）。"""
     import hashlib
-    rules = Path(__file__).resolve().parent.parent / "docs" / "judge-rules.md"
+    rules = Path(rules_path) if rules_path else (Path(__file__).resolve().parent.parent / "docs" / "judge-rules.md")
     try:
         rt = rules.read_text(encoding="utf-8")
-    except OSError:
-        rt = ""
+    except OSError as e:
+        raise RuntimeError(f"读不到 judge-rules.md：{e}") from e
     body = SYS_DRAFT + SYS_REVIEW + SYS_PLAN + SYS_INTEGRATION + rt
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
