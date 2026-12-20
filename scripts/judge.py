@@ -170,6 +170,18 @@ def _task_id(txt, fallback):
     return fallback
 
 
+def prompt_sha():
+    """判官输入指纹 = 4 个 SYS prompt + 硬规矩清单文件内容。"""
+    import hashlib
+    rules = Path(__file__).resolve().parent.parent / "docs" / "judge-rules.md"
+    try:
+        rt = rules.read_text(encoding="utf-8")
+    except OSError:
+        rt = ""
+    body = SYS_DRAFT + SYS_REVIEW + SYS_PLAN + SYS_INTEGRATION + rt
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--stage", choices=["draft", "review", "plan", "integration"], required=True)

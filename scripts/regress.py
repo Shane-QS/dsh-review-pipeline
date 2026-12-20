@@ -24,8 +24,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 def prompt_sha():
     import judge
-    s = judge.SYS_DRAFT + judge.SYS_REVIEW + judge.SYS_PLAN + judge.SYS_INTEGRATION
-    return hashlib.sha256(s.encode("utf-8")).hexdigest()
+    return judge.prompt_sha()
 
 
 def golden_sha():
@@ -60,6 +59,17 @@ def check_fresh():
     if d.get("golden_sha") != golden_sha():
         print("[regress] golden 题集变了 → 请跑 judge_golden.py --k 3 再提交")
         ok = False
+    try:
+        n_cases = len(json.loads(GOLDEN.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        n_cases = None
+    if n_cases is not None:
+        if d.get("n") != n_cases:
+            print(f"[regress] latest 不是全题（n={d.get('n')}，题数={n_cases}）→ 请重跑 golden")
+            ok = False
+        if d.get("ok") != d.get("n"):
+            print(f"[regress] latest 不是全过（ok={d.get('ok')} n={d.get('n')}）→ 请重跑 golden")
+            ok = False
     if ok:
         print("[regress] fresh ✓  prompt_sha=%s  golden_sha=%s"
               % (prompt_sha()[:12], golden_sha()[:12]))

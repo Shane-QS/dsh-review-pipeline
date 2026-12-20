@@ -4,9 +4,9 @@
   "k": 3,
   "n": 22,
   "ok": 22,
-  "cost": 0.2924,
-  "prompt_sha": "f457ef7377360ada15ba064a8f417e8760ead72adb90d333a255fe261e0662bf",
-  "golden_sha": "a3e94c92f7126775213a5eed90c0622ed572e27e938df6a11ec5af8db63b1373",
+  "cost": 0.2871,
+  "prompt_sha": "4875bde32155f53241bf2f01c0b230a9a4ca987b7527e99ae8672d9f697855f5",
+  "golden_sha": "0967736c001495a3166ae59b265575e5e6cf7415471ed01883cdded8d4c13a28",
   "false_flag": [],
   "missed_flag": []
 }

@@ -3,8 +3,8 @@
 # 装法：cp hooks/pre-commit .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
 cd "$(git rev-parse --show-toplevel)" || exit 0
 
-changed=$(git diff --cached --name-only)
-echo "$changed" | grep -qE '^(scripts/|tests/|docs/(流水线规则|任务单模板|judge-prompts)\.md|docs/golden/)' || exit 0
+changed=$(git -c core.quotepath=false diff --cached --name-only)
+echo "$changed" | grep -qE '^(scripts/|tests/|docs/(流水线规则|任务单模板|judge-prompts|judge-rules)\.md|docs/golden/)' || exit 0
 
 if [ -x "/d/HMruanjian/anaconda/python.exe" ]; then
   PY="/d/HMruanjian/anaconda/python.exe"

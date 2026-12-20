@@ -103,12 +103,14 @@ def compute():
             try:
                 sys.path.insert(0, str(ROOT / "scripts"))
                 import judge
-                cur = hashlib.sha256((judge.SYS_DRAFT + judge.SYS_REVIEW + judge.SYS_PLAN + judge.SYS_INTEGRATION)
-                                     .encode("utf-8")).hexdigest()
+                cur = judge.prompt_sha()
+                gcount = len(json.loads(GOLDEN.read_text(encoding="utf-8")))
             except Exception:
                 cur = None
+                gcount = -1
             fresh = (d.get("prompt_sha") == cur) and \
-                    (d.get("golden_sha") == hashlib.sha256(GOLDEN.read_bytes()).hexdigest())
+                    (d.get("golden_sha") == hashlib.sha256(GOLDEN.read_bytes()).hexdigest()) and \
+                    (d.get("ok") == d.get("n")) and (d.get("n") == gcount)
             metrics["golden_fresh"] = bool(fresh)
             if not fresh:
                 issues.append("golden 过期：prompt 或题集变了，最新结果不代表当前配置（重跑 judge_golden --k 3）")

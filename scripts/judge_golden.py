@@ -20,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
-from judge import SYS_DRAFT, SYS_REVIEW, SYS_PLAN, SYS_INTEGRATION, strip_fence, validate, get_key  # noqa: E402
+from judge import SYS_DRAFT, SYS_REVIEW, SYS_PLAN, SYS_INTEGRATION, strip_fence, validate, get_key, prompt_sha as judge_prompt_sha  # noqa: E402
 
 GOLDEN = ROOT / "docs" / "golden" / "judge-golden.json"
 
@@ -137,7 +137,7 @@ def main(argv=None):
     print("误 FLAG(该PASS判FLAG): %s ｜ 漏 FLAG(该FLAG判PASS): %s" % (fp or "无", fn or "无"))
 
     import hashlib
-    prompt_sha = hashlib.sha256((SYS_DRAFT + SYS_REVIEW + SYS_PLAN + SYS_INTEGRATION).encode("utf-8")).hexdigest()
+    prompt_sha = judge_prompt_sha()
     golden_sha = hashlib.sha256(GOLDEN.read_bytes()).hexdigest()
     payload = {"model": a.model, "date": dt.date.today().isoformat(), "k": a.k,
                "n": len(cases), "ok": n_ok, "cost": round(cost, 4),
@@ -145,9 +145,12 @@ def main(argv=None):
                "false_flag": fp, "missed_flag": fn, "results": results}
     out = a.out or str(ROOT / "docs" / "golden" / ("result-%s.json" % dt.date.today().isoformat()))
     Path(out).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    (ROOT / "docs" / "golden" / "latest.json").write_text(
-        json.dumps({k: v for k, v in payload.items() if k != "results"}, ensure_ascii=False, indent=2),
-        encoding="utf-8")
+    if (not a.limit) and n_ok == len(cases):
+        (ROOT / "docs" / "golden" / "latest.json").write_text(
+            json.dumps({k: v for k, v in payload.items() if k != "results"}, ensure_ascii=False, indent=2),
+            encoding="utf-8")
+    else:
+        print("[golden] 未全过或 --limit 部分跑 → 不更新 latest.json")
     print("写到:", out)
     return 0 if n_ok == len(cases) else 1
 
