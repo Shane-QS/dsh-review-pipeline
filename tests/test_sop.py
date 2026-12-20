@@ -126,3 +126,34 @@ def test_confirm_binds_parent_sha(tmp_path):
     assert sop.confirm_ok(tmp_path)
     (tmp_path / "01_parent.md").write_text("p2", encoding="utf-8")
     assert not sop.confirm_ok(tmp_path)
+
+
+def test_state_machine_requires_prev(tmp_path):
+    sha = "a" * 64
+    assert not sop.state_has(tmp_path, "start", "T-1", sha)
+    sop.state_add(tmp_path, "start", "T-1", sha)
+    assert sop.state_has(tmp_path, "start", "T-1", sha)
+    assert not sop.state_has(tmp_path, "start", "T-1", "b" * 64)
+
+
+def test_judge_json_uses_out_file(tmp_path, monkeypatch):
+    def fake_sh(args, cwd=None):
+        i = args.index("--out")
+        Path(args[i + 1]).write_text(json.dumps({"verdict": "PASS"}), encoding="utf-8")
+        return 0, "noise-not-json", ""
+
+    monkeypatch.setattr(sop, "sh", fake_sh)
+    rc, obj = sop.judge_json(["--stage", "draft"], tmp_path / "o.json")
+    assert rc == 0 and obj and obj["verdict"] == "PASS"
+
+
+def test_gate_flag_bumps(monkeypatch):
+    seen = []
+
+    def fake_sh(args, cwd=None):
+        seen.append(args)
+        return 0, "", ""
+
+    monkeypatch.setattr(sop, "sh", fake_sh)
+    sop.bump_on_flag("T-1")
+    assert any("--bump" in a for a in seen)

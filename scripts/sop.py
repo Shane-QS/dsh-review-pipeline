@@ -53,6 +53,45 @@ def extract_json(text):
     return None
 
 
+def file_sha(p):
+    import hashlib
+    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+
+
+def state_add(W, cmd, tid, task_sha, extra=None):
+    import datetime as _dt
+    p = Path(W) / ".sop" / "state.jsonl"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    rec = {"ts": _dt.datetime.now().isoformat(timespec="seconds"), "cmd": cmd,
+           "tid": tid, "task_sha": task_sha, "ok": True}
+    if extra:
+        rec.update(extra)
+    with p.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def state_has(W, cmd, tid, task_sha):
+    p = Path(W) / ".sop" / "state.jsonl"
+    if not p.exists():
+        return False
+    for line in p.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if r.get("cmd") == cmd and r.get("tid") == tid and r.get("task_sha") == task_sha and r.get("ok"):
+            return True
+    return False
+
+
+def bump_on_flag(tid):
+    rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "round_guard.py"), "--task", tid, "--bump"])
+    print((out or err or "").strip())
+    return rc
+
+
 def tree_matches(repo, log_text):
     m = re.search(r"\[assert\] TREE_HASH:\s*([0-9a-f]{40})", log_text)
     if not m:
@@ -81,15 +120,18 @@ def judge_rc_ok(rc):
 
 
 def judge_json(args, out_path):
-    rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "judge.py")] + args)
+    rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "judge.py")] + args + ["--out", str(out_path)])
     if not judge_rc_ok(rc):
         print(f"[sop] judge rc={rc}（JUDGE_ERROR/异常）→ 不解析输出")
         return rc, None
-    obj = extract_json(out)
-    if obj is None:
-        print("[sop] judge 无可解析 JSON: rc=%s %s" % (rc, (err or out)[:300]))
-        return rc or 4, None
-    Path(out_path).write_text(json.dumps(obj, ensure_ascii=False, indent=1), encoding="utf-8")
+    try:
+        obj = json.loads(Path(out_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        obj = extract_json(out)
+        if obj is None:
+            print("[sop] judge 无可解析 JSON: rc=%s %s" % (rc, (err or out)[:300]))
+            return rc or 4, None
+        Path(out_path).write_text(json.dumps(obj, ensure_ascii=False, indent=1), encoding="utf-8")
     return rc, obj
 
 
@@ -215,6 +257,10 @@ def cmd_start(a):
     rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "assert.py"), "--repo", a.repo,
                        "--task", str(Path(a.child_dir) / "02_task.md"), "--start"])
     print((out or err or "").strip()[-400:])
+    if rc == 0:
+        _d = Path(a.child_dir).resolve()
+        _tid = load_toml(_d / "02_task.md").get("id", _d.name)
+        state_add(_d.parent.parent, "start", _tid, file_sha(_d / "02_task.md"))
     return rc
 
 
@@ -223,6 +269,8 @@ def cmd_gate(a):
     if not require_confirm(D.parent.parent):
         return 1
     tid = load_toml(D / "02_task.md").get("id", D.name)
+    if not state_has(D.parent.parent, "start", tid, file_sha(D / "02_task.md")):
+        print("[sop] 状态机：没有 start 成功记录（或 task_sha 不符）→ 拒绝 gate"); return 1
     if not tag_exists(repo, tid):
         print("[sop] 还没 assert --start（缺 tag dsh/%s-before）—— 先 start 再改代码" % tid); return 1
     log = D / "04_assert.log"; diff = D / "04_diff.txt"; ctx = D / "05_context.md"
@@ -237,8 +285,13 @@ def cmd_gate(a):
     rc, obj = judge_json(["--stage", "review", "--task", str(D / "02_task.md"),
                           "--diff", str(diff), "--assert-log", str(log),
                           "--context", str(ctx)], D / "05_review.json")
-    print("[sop] review:", (obj or {}).get("verdict"))
-    return 0 if (obj or {}).get("verdict") == "PASS" else 3
+    _v = (obj or {}).get("verdict")
+    print("[sop] review:", _v)
+    if _v == "PASS":
+        state_add(D.parent.parent, "gate", tid, file_sha(D / "02_task.md"))
+    elif _v == "FLAG":
+        bump_on_flag(tid)
+    return 0 if _v == "PASS" else 3
 
 
 def cmd_commit(a):
@@ -256,6 +309,8 @@ def cmd_commit(a):
     if not files:
         print("[sop] assert 日志里没有 changed 列表"); return 1
     tid = load_toml(D / "02_task.md").get("id", D.name)
+    if not state_has(D.parent.parent, "gate", tid, file_sha(D / "02_task.md")):
+        print("[sop] 状态机：没有 gate PASS 记录 → 拒绝提交"); return 1
     msg = a.message or str(tid)
     _lp = Path(repo) / "docs" / "metrics" / "ledger.jsonl"
     _saved = _lp.read_bytes() if _lp.exists() else None
@@ -281,6 +336,7 @@ def cmd_commit(a):
         if rc != 0:
             print("[sop] tree_hash 不一致:", (out or err)[:200]); return 1
     commit_ledger(repo, tid)
+    state_add(D.parent.parent, "commit", tid, file_sha(D / "02_task.md"))
     print("[sop] committed:", tid, "| tree OK" if h else "")
     return 0
 

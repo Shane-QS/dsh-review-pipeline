@@ -248,6 +248,7 @@ def main(argv=None):
     ap.add_argument("--model", default="anthropic/claude-sonnet-5.5")
     ap.add_argument("--max-tokens", type=int, default=128000)
     ap.add_argument("--max-input-chars", type=int, default=200000)
+    ap.add_argument("--out", default="", help="把最终 JSON 纯文本写到这里")
     ap.add_argument("--timeout", type=int, default=120)
     ap.add_argument("--max-chars", type=int, default=60000, help="diff 超过这个字符数就 JUDGE_ERROR（请分批）")
     a = ap.parse_args(argv)
@@ -400,6 +401,8 @@ def main(argv=None):
 
     obj["_stage"] = a.stage
     obj["_inputs"] = inputs_of(a, task)
+    if a.out:
+        Path(a.out).write_text(json.dumps(obj, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps(obj, ensure_ascii=False))
     import hashlib as _hs
     _out = json.dumps(obj, ensure_ascii=False, sort_keys=True)
