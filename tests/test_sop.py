@@ -170,3 +170,55 @@ def test_confirm_requires_tty(tmp_path, monkeypatch):
     assert sop.cmd_confirm(args) == 1
     args.challenge = hashlib.sha256(b"p").hexdigest()[:6]
     assert sop.cmd_confirm(args) == 0
+
+
+def test_start_begins_round_guard(tmp_path, monkeypatch):
+    import hashlib
+    from types import SimpleNamespace
+
+    import ledger
+    W = tmp_path / "W"
+    D = W / "subtasks" / "C-1"
+    D.mkdir(parents=True)
+    (W / "01_parent.md").write_text("p", encoding="utf-8")
+    (W / "01_confirm.txt").write_text(
+        json.dumps({"text": "ok", "parent_sha": hashlib.sha256(b"p").hexdigest()}),
+        encoding="utf-8")
+    (D / "02_task.md").write_text(
+        '# c\n```toml\nid = "C-1"\nallow = ["a.py"]\n```\n', encoding="utf-8")
+    (D / "03_draft.json").write_text(json.dumps({"verdict": "PASS"}), encoding="utf-8")
+    led = tmp_path / "ledger.jsonl"
+    monkeypatch.setattr(ledger, "LEDGER", led)
+    monkeypatch.setenv("DSH_EXECUTOR_MODEL", "deepseek/test-executor")
+    seen = []
+
+    def fake_sh(args, cwd=None):
+        seen.append([str(x) for x in args])
+        return 0, "[assert] VERDICT: PASS", ""
+
+    monkeypatch.setattr(sop, "sh", fake_sh)
+    args = SimpleNamespace(repo=str(tmp_path / "r"), child_dir=str(D))
+    assert sop.cmd_start(args) == 0
+    guard = [a for a in seen if any("round_guard.py" in x for x in a)]
+    assert guard and "--begin" in guard[0] and "C-1" in guard[0]
+    rows = [json.loads(l) for l in led.read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert rows and rows[-1]["kind"] == "executor"
+    assert rows[-1]["model"] == "deepseek/test-executor"
+    assert rows[-1]["task"] == "C-1" and rows[-1]["stage"] == "start"
+    assert sop.state_has(W, "start", "C-1", sop.file_sha(D / "02_task.md"))
+    monkeypatch.delenv("DSH_EXECUTOR_MODEL", raising=False)
+    assert sop.executor_model() == sop.EXECUTOR_MODEL_DEFAULT
+
+
+def test_integrate_context_includes_deliverables(tmp_path):
+    (tmp_path / "00_kb.md").write_text("KB-CONTENT-1", encoding="utf-8")
+    (tmp_path / "sched_errors.md").write_text("SCHED-ERRORS-2", encoding="utf-8")
+    (tmp_path / "01_parent.md").write_text("PARENT-ONLY-3", encoding="utf-8")
+    d = tmp_path / "subtasks" / "C-1"
+    d.mkdir(parents=True)
+    (d / "02_task.md").write_text(
+        '# c\n```toml\nid = "C-1"\ncovers = ["A1"]\n```\n', encoding="utf-8")
+    ctx = sop.build_integration_context(tmp_path)
+    assert "KB-CONTENT-1" in ctx and "SCHED-ERRORS-2" in ctx
+    assert "PARENT-ONLY-3" not in ctx
+    assert "C-1" in ctx and "A1" in ctx

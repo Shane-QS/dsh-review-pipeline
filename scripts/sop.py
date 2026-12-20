@@ -18,6 +18,7 @@ W = 工件目录（repo 外），结构：
 """
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -89,6 +90,32 @@ def state_has(W, cmd, tid, task_sha):
 def bump_on_flag(tid):
     rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "round_guard.py"), "--task", tid, "--bump"])
     print((out or err or "").strip())
+    return rc
+
+
+EXECUTOR_MODEL_DEFAULT = "deepseek/deepseek-v4.1-flash-1214"
+
+
+def executor_model():
+    return (os.environ.get("DSH_EXECUTOR_MODEL") or "").strip() or EXECUTOR_MODEL_DEFAULT
+
+
+def _ledger_log(**kw):
+    try:
+        import ledger
+        ledger.log(**kw)
+    except (ImportError, OSError) as e:
+        print("[ledger] warn:", e)
+
+
+def begin_round(tid):
+    """start 成功后：round_guard --begin + ledger 记执行器模型（kind=executor, stage=start）"""
+    rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "round_guard.py"),
+                       "--task", tid, "--begin"])
+    print((out or err or "").strip())
+    if rc != 0:
+        print(f"[sop] round_guard --begin 失败 rc={rc}（不拦 start）")
+    _ledger_log(kind="executor", model=executor_model(), task=tid, stage="start")
     return rc
 
 
@@ -276,6 +303,7 @@ def cmd_start(a):
         _d = Path(a.child_dir).resolve()
         _tid = load_toml(_d / "02_task.md").get("id", _d.name)
         state_add(_d.parent.parent, "start", _tid, file_sha(_d / "02_task.md"))
+        begin_round(_tid)
     return rc
 
 
@@ -378,6 +406,29 @@ def build_coverage(W):
     return "\n".join(lines) + "\n"
 
 
+def deliverable_mds(W):
+    """W 下的交付物 md（*.md，排除 01_parent.md）→ [(name, text)]"""
+    out = []
+    for p in sorted(Path(W).glob("*.md")):
+        if p.name == "01_parent.md":
+            continue
+        try:
+            txt = p.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            continue
+        if txt:
+            out.append((p.name, txt))
+    return out
+
+
+def build_integration_context(W):
+    """集成判官的 context：覆盖表 + W 下的交付物 md 内容"""
+    ctx = build_coverage(W)
+    for name, txt in deliverable_mds(W):
+        ctx += f"\n## 交付物: {name}\n\n{txt}\n"
+    return ctx
+
+
 def cmd_integrate(a):
     W = Path(a.workdir).resolve(); repo = a.repo
     if not require_confirm(W):
@@ -390,7 +441,7 @@ def cmd_integrate(a):
     if not is_pass(out) or rc != 0:
         print("[sop] 集成 assert 没过:\n", (out or err)[-800:]); return 1
     cov = inter / "05_coverage.md"
-    cov.write_text(build_coverage(W), encoding="utf-8")
+    cov.write_text(build_integration_context(W), encoding="utf-8")
     rc, obj = judge_json(["--stage", "integration", "--task", str(W / "01_parent.md"),
                           "--diff", str(inter / "04_diff.txt"),
                           "--assert-log", str(inter / "04_assert.log"),

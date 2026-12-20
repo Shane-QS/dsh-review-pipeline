@@ -145,10 +145,19 @@ def ignored_snapshot(repo):
     return res
 
 
+def state_root():
+    """state 根目录（repo 外）：DSH_STATE_DIR 或 %LOCALAPPDATA%/dsh-review-pipeline/assert_state"""
+    env = (os.environ.get("DSH_STATE_DIR") or "").strip()
+    if env:
+        return Path(env)
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    return Path(base) / "dsh-review-pipeline" / "assert_state"
+
+
 def state_file(repo, tid):
-    """state 存在 Kit 目录（repo 外）—— 执行器删不到；不再放 .git 里"""
+    """state 存在 repo 外（LOCALAPPDATA / DSH_STATE_DIR）—— 执行器删不到"""
     h = hashlib.sha1(str(Path(repo).resolve()).encode("utf-8")).hexdigest()[:8]
-    return ROOT / "_probe" / "assert_state" / (Path(repo).name + "-" + h) / (tid + ".json")
+    return state_root() / (Path(repo).name + "-" + h) / (tid + ".json")
 
 
 def state_load(repo, tid):

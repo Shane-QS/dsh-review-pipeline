@@ -59,7 +59,7 @@ python scripts/sop.py preflight   --repo R --workdir W        # 干净树检查 
 python scripts/sop.py plan        --workdir W                 # 父单审单 + 拆单判官
 python scripts/sop.py child-draft --workdir W --child C       # 子单审单
 python scripts/sop.py start       --repo R --child-dir W\subtasks\C   # assert --start
-#   （执行器改代码）
+#   （执行器 = cross_session_spawn 新会话，照 02_task.md + allow 改代码，回信）
 python scripts/sop.py gate        --repo R --child-dir W\subtasks\C   # assert + review_pack + 复核
 python scripts/sop.py commit      --repo R --child-dir W\subtasks\C   # allow 内 add/commit + 树哈希核对 + ledger
 python scripts/sop.py integrate   --repo R --workdir W        # 父 assert + 覆盖表 + 集成判官 + flow_check
@@ -67,6 +67,18 @@ python scripts/sop.py status      --workdir W
 ```
 
 脚本干的：判官 JSON 提取（不再把日志混进去）、assert 只认精确 PASS、commit 只加 changed 列表里的文件 + 核对 TREE_HASH + ledger 单独提交、集成自动生成覆盖表。
+
+## 6. 调度 / 执行分离（2026-12-21 定成机制）
+
+**调度官 = 本会话；执行器 = `cross_session_spawn` 开的新会话。两个角色不合并。**
+
+- **调度官不亲手改被审代码**：只写/改任务单、调判官、`sop start`、等执行器回信、`sop gate / commit / integrate`；被审代码只经执行器会话改、经脚本门禁/提交。
+- **执行器**（新会话）派活时必须带：子单 `02_task.md` 的绝对路径（+ 同目录 `01_orig.txt`、父单路径）；allow 文件清单；验证命令（`python -m pytest tests -q`）。
+- 执行器只照 `02_task.md` 改 allow 内的文件；**不改任务单、不 commit、不跑 gate/judge**；改完跑测试，用 `cross_session_reply` 回信：改了哪些文件 + pytest 结果。
+- **执行器回信后调度官才跑 `sop gate`**（assert + review_pack + 复核判官）；FLAG 走 Round2、JUDGE_ERROR 停机报人，规则不变。
+- `sop start` 成功后自动调 `round_guard.py --task <tid> --begin`，并写 ledger：`kind="executor", stage="start", task=<tid>, model=$DSH_EXECUTOR_MODEL`（缺省 `deepseek/deepseek-v4.1-flash-1214`）。
+- `assert.py` 的 state 移出仓库：`DSH_STATE_DIR` 或 `%LOCALAPPDATA%\dsh-review-pipeline\assert_state\<repo-name>-<hash>\<tid>.json`（执行器在仓库里找不到/删不掉门禁 state）。
+- `sop integrate` 生成 context（`integration/05_coverage.md`）时，除覆盖表外追加 W 下 `*.md` 交付物（`00_kb.md`、`sched_errors.md` 等，排除 `01_parent.md`）的内容。
 ## 25. golden 最小 smoke（2026-12-21 主人定）
 
 - goldset = **8 题**：D1 D2（审单）· R2 R6（复核）· P1 P2（拆单）· I1 I4（集成）——每个判官 1 PASS + 1 FLAG
