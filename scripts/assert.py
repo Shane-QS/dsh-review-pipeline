@@ -154,10 +154,31 @@ def state_root():
     return Path(base) / "dsh-review-pipeline" / "assert_state"
 
 
-def state_file(repo, tid):
-    """state 存在 repo 外（LOCALAPPDATA / DSH_STATE_DIR）—— 执行器删不到"""
+def _state_rel(repo, tid):
     h = hashlib.sha1(str(Path(repo).resolve()).encode("utf-8")).hexdigest()[:8]
-    return state_root() / (Path(repo).name + "-" + h) / (tid + ".json")
+    return Path("_probe") / "assert_state" / (Path(repo).name + "-" + h) / (tid + ".json")
+
+
+def legacy_state_file(repo, tid):
+    """旧路径：<repo>/_probe/assert_state/<repo名>-<hash>/<tid>.json
+    （老版本把 state 放在流水线仓库 ROOT/_probe 下，故同时兼容 ROOT。）"""
+    rel = _state_rel(repo, tid)
+    for base in (Path(repo), ROOT):
+        p = base / rel
+        if p.exists():
+            return p
+    return Path(repo) / rel
+
+
+def state_file(repo, tid):
+    """state 存在 repo 外（LOCALAPPDATA / DSH_STATE_DIR）—— 执行器删不到。
+    新路径找不到时回退旧路径（兼容旧 state，避免 --relock 后失联）。"""
+    h = hashlib.sha1(str(Path(repo).resolve()).encode("utf-8")).hexdigest()[:8]
+    p = state_root() / (Path(repo).name + "-" + h) / (tid + ".json")
+    if p.exists():
+        return p
+    leg = legacy_state_file(repo, tid)
+    return leg if leg.exists() else p
 
 
 def state_load(repo, tid):

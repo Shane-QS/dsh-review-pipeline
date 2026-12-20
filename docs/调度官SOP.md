@@ -77,8 +77,9 @@ python scripts/sop.py status      --workdir W
 - 执行器只照 `02_task.md` 改 allow 内的文件；**不改任务单、不 commit、不跑 gate/judge**；改完跑测试，用 `cross_session_reply` 回信：改了哪些文件 + pytest 结果。
 - **执行器回信后调度官才跑 `sop gate`**（assert + review_pack + 复核判官）；FLAG 走 Round2、JUDGE_ERROR 停机报人，规则不变。
 - `sop start` 成功后自动调 `round_guard.py --task <tid> --begin`，并写 ledger：`kind="executor", stage="start", task=<tid>, model=$DSH_EXECUTOR_MODEL`（缺省 `deepseek/deepseek-v4.1-flash-1214`）。
-- `assert.py` 的 state 移出仓库：`DSH_STATE_DIR` 或 `%LOCALAPPDATA%\dsh-review-pipeline\assert_state\<repo-name>-<hash>\<tid>.json`（执行器在仓库里找不到/删不掉门禁 state）。
-- `sop integrate` 生成 context（`integration/05_coverage.md`）时，除覆盖表外追加 W 下 `*.md` 交付物（`00_kb.md`、`sched_errors.md` 等，排除 `01_parent.md`）的内容。
+- `assert.py` 的 state 移出仓库：`DSH_STATE_DIR` 或 `%LOCALAPPDATA%\dsh-review-pipeline\assert_state\<repo-name>-<hash>\<tid>.json`（执行器在仓库里找不到/删不掉门禁 state）；新路径找不到时回退旧路径 `<repo>/_probe/assert_state/<repo-name>-<hash>/<tid>.json`（迁移契约 §27）。
+- `sop gate` 遇到 assert FAIL（非 PASS 或 rc!=0）时自动 `round_guard.py --task <tid> --bump`，打印“进入 Round2：换模型 + 失败日志 + 回滚基线”，并在 `.sop/state.jsonl` 记一条 `round`。
+- `sop integrate` 生成 context（`integration/05_coverage.md`）时，除覆盖表外追加 `00_orig.txt`（如有）与 W 下 `*.md` 交付物（`00_kb.md`、`sched_errors.md` 等，排除 `01_parent.md`）的内容；`review_pack.py` 同样追加 `00_orig.txt`（如有）。
 ## 25. golden 最小 smoke（2026-12-21 主人定）
 
 - goldset = **8 题**：D1 D2（审单）· R2 R6（复核）· P1 P2（拆单）· I1 I4（集成）——每个判官 1 PASS + 1 FLAG
@@ -90,3 +91,11 @@ python scripts/sop.py status      --workdir W
 - **用户确认**：`python scripts/sop.py confirm --workdir W --text "主人确认的原话"` → 写 `W\01_confirm.txt`
   `start / gate / commit / integrate` 都先查这个文件；没有（或空）→ 拒绝，提示先让主人确认
 - **先 start 再改代码**：`gate / commit` 检查 `refs/tags/dsh/<子单id>-before` 是否存在（`assert --start` 建的）；没有 → 拒绝
+
+## 27. 迁移契约（2026-12-21，A2）
+
+凡改动**路径 / 存储位置 / 文件名 / 数据格式或字段**（例：assert state 从仓库内移到仓库外、换 state 目录、改 JSON 字段名）：
+
+- 任务单的**验收必须写明「迁移」或「兼容回退」**；没写视为任务单不完整，审单应打回。
+- **执行器负责实现迁移/兼容**：新路径为默认，旧路径/旧格式必须仍能读（新路径找不到就回退旧路径），旧调用方不失效；不许只写新路径、把旧数据丢在原地。
+- **验证必须有一条测试**覆盖旧路径/旧格式的读取（迁移前后都能跑通）。

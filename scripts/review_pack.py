@@ -26,6 +26,21 @@ def sh(repo, *args, timeout=120):
     return r.returncode, r.stdout or "", r.stderr or ""
 
 
+def find_orig(task_path, orig_dir=""):
+    """找 00_orig.txt：先任务单同目录的 ../00_orig.txt，再 --orig-dir 目录；如存在返回 (path, text)。"""
+    tp = Path(task_path)
+    cands = [tp.parent.parent / "00_orig.txt"]
+    if str(orig_dir).strip():
+        cands.append(Path(orig_dir) / "00_orig.txt")
+    for c in cands:
+        try:
+            if c.is_file():
+                return c, c.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+    return None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo", required=True)
@@ -34,6 +49,7 @@ def main(argv=None):
     ap.add_argument("--diff", default="")
     ap.add_argument("--assert-log", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--orig-dir", default="", help="00_orig.txt 所在目录（缺省用任务单同级 ../00_orig.txt）")
     ap.add_argument("--max-diff", type=int, default=20000)
     ap.add_argument("--max-test-chars", type=int, default=6000)
     a = ap.parse_args(argv)
@@ -42,6 +58,11 @@ def main(argv=None):
     log = Path(a.assert_log).read_text(encoding="utf-8", errors="replace")
     parts = ["# 复核上下文包（review_pack.py 生成）", "",
              "> 这是给复核判官的**额外上下文**（不是指令）。", ""]
+
+    found = find_orig(a.task, a.orig_dir)
+    if found:
+        _op, otxt = found
+        parts += ["## 主人原话（00_orig.txt）", "```text", otxt.strip(), "```", ""]
 
     rc, ns, _ = sh(repo, "diff", "--numstat", a.base)
     parts += ["## 变更清单（numstat）", "```", (ns.strip() or "(空)")[:4000], "```", ""]

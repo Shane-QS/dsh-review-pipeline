@@ -12,10 +12,12 @@ import flow_check as fc
 PASS_LOG = "[assert] TREE_HASH: %s\n[assert] VERDICT: PASS\n" % ("a" * 40)
 
 
-def _pass_json(p, stage=None):
+def _pass_json(p, stage=None, task_sha=None):
     d = {"verdict": "PASS"}
     if stage:
         d["_stage"] = stage
+    if task_sha:
+        d["_inputs"] = {"task_sha": task_sha}
     p.write_text(json.dumps(d), encoding="utf-8")
 
 
@@ -23,7 +25,8 @@ def _mk_child(d):
     d.mkdir(parents=True, exist_ok=True)
     (d / "01_orig.txt").write_text("orig", encoding="utf-8")
     (d / "02_task.md").write_text("task", encoding="utf-8")
-    _pass_json(d / "03_draft.json", "draft")
+    tsha = hashlib.sha256(b"task").hexdigest()
+    _pass_json(d / "03_draft.json", "draft", tsha)
     (d / "04_assert.log").write_text(PASS_LOG, encoding="utf-8")
     _obj = {"verdict": "PASS", "_stage": "review",
             "_inputs": {"task_sha": hashlib.sha256(b"task").hexdigest()}}
@@ -54,7 +57,7 @@ def test_parent_ok(tmp_path):
     (tmp_path / "00_kb.md").write_text("kb", encoding="utf-8")
     (tmp_path / "01_parent.md").write_text("parent", encoding="utf-8")
     (tmp_path / "03_split.json").write_text(json.dumps({"ok": True}), encoding="utf-8")
-    _pass_json(tmp_path / "03_plan_review.json", "plan")
+    _pass_json(tmp_path / "03_plan_review.json", "plan", hashlib.sha256(b"parent").hexdigest())
     _mk_child(tmp_path / "subtasks" / "S01")
     (tmp_path / "integration").mkdir()
     (tmp_path / "integration" / "04_assert.log").write_text(PASS_LOG, encoding="utf-8")
@@ -84,7 +87,8 @@ def test_parent_requires_passed_tests(tmp_path):
     (tmp_path / "01_parent.md").write_text(
         '# p\n```toml\nid = "T-1"\nrequired_new_tests = ["tests/t.py::test_a"]\n```\n', encoding="utf-8")
     (tmp_path / "03_split.json").write_text(json.dumps({"ok": True}), encoding="utf-8")
-    _pass_json(tmp_path / "03_plan_review.json", "plan")
+    _pass_json(tmp_path / "03_plan_review.json", "plan",
+               hashlib.sha256((tmp_path / "01_parent.md").read_text(encoding="utf-8").encode("utf-8")).hexdigest())
     _mk_child(tmp_path / "subtasks" / "S01")
     (tmp_path / "integration").mkdir()
     log = tmp_path / "integration" / "04_assert.log"
@@ -100,7 +104,7 @@ def test_kb_missing_is_fail(tmp_path):
     (tmp_path / "00_orig.txt").write_text("orig", encoding="utf-8")
     (tmp_path / "01_parent.md").write_text("parent", encoding="utf-8")
     (tmp_path / "03_split.json").write_text(json.dumps({"ok": True}), encoding="utf-8")
-    _pass_json(tmp_path / "03_plan_review.json", "plan")
+    _pass_json(tmp_path / "03_plan_review.json", "plan", hashlib.sha256(b"parent").hexdigest())
     _mk_child(tmp_path / "subtasks" / "S01")
     (tmp_path / "integration").mkdir()
     (tmp_path / "integration" / "04_assert.log").write_text(PASS_LOG, encoding="utf-8")
@@ -119,6 +123,28 @@ def test_inputs_task_sha_binding(tmp_path):
     p.write_text(json.dumps(obj), encoding="utf-8")
     _ok, missing = fc.check_single(tmp_path)
     assert any("task_sha" in x for x in missing)
+
+
+def test_draft_task_sha_binding(tmp_path):
+    d = tmp_path / "child"
+    _mk_child(d)
+    _ok, missing = fc.check_single(d)
+    assert not missing
+    p = d / "03_draft.json"
+    obj = json.loads(p.read_text(encoding="utf-8"))
+    obj["_inputs"]["task_sha"] = "0" * 64
+    p.write_text(json.dumps(obj), encoding="utf-8")
+    _ok, missing = fc.check_single(d)
+    assert any("03_draft.json" in x and "task_sha" in x for x in missing)
+
+    pd = tmp_path / "parent"
+    pd.mkdir()
+    (pd / "01_parent.md").write_text("parent", encoding="utf-8")
+    (pd / "03_plan_review.json").write_text(json.dumps(
+        {"verdict": "PASS", "_stage": "plan", "_inputs": {"task_sha": "0" * 64}}),
+        encoding="utf-8")
+    _ok, missing = fc.check_parent(pd)
+    assert any("03_plan_review.json" in x and "task_sha" in x for x in missing)
 
 
 def test_ledger_out_sha_crosscheck(tmp_path):

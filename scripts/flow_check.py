@@ -25,6 +25,7 @@ v1.5 大任务（父任务）用法：
 退出码：0 = 凭证齐 / 1 = 缺东西
 """
 import argparse
+import contextlib
 import hashlib
 import json
 import re
@@ -38,6 +39,14 @@ WORKROOT = ROOT / ".dsh-work"
 def _read(p):
     try:
         return p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _task_sha(p):
+    """任务单 sha，与 judge.inputs_of 的 task_sha 同口径（read_text 归一化换行后的 utf-8）。"""
+    try:
+        return hashlib.sha256(Path(p).read_text(encoding="utf-8", errors="replace").encode("utf-8")).hexdigest()
     except OSError:
         return ""
 
@@ -99,8 +108,10 @@ def check_single(d, fast=False, ledger_path=None):
         return p
 
     p = need("02_task.md", "任务单")
+    tsha = ""
     if p:
         ok_list.append("02_task.md")
+        tsha = _task_sha(p)
 
     if not fast:
         p = need("01_orig.txt", "主人原话")
@@ -122,13 +133,8 @@ def check_single(d, fast=False, ledger_path=None):
                 missing.append("%s 的 _stage=%r（应为 %s）" % (fn, obj.get("_stage"), stg))
             else:
                 ok_list.append(fn)
-            if fn == "05_review.json":
-                try:
-                    tsha = hashlib.sha256((d / "02_task.md").read_bytes()).hexdigest()
-                except OSError:
-                    tsha = ""
-                if (obj.get("_inputs") or {}).get("task_sha") != tsha:
-                    missing.append("05_review.json._inputs.task_sha 与 02_task 不符/缺失")
+            if (obj.get("_inputs") or {}).get("task_sha") != tsha:
+                missing.append(f"{fn}._inputs.task_sha 与 02_task 不符/缺失")
             if ledger_path and not _out_sha_ok(obj, ledger_path):
                 missing.append(f"{fn} 在 ledger 里没有同 out_sha 的记录")
 
@@ -158,6 +164,7 @@ def check_parent(d, ledger_path=None):
         p = need(rel, what)
         if p:
             ok_list.append(rel)
+    parent_sha = _task_sha(d / "01_parent.md")
 
     p = need("03_split.json", "拆单机器检查")
     if p:
@@ -172,6 +179,9 @@ def check_parent(d, ledger_path=None):
 
     p = need("03_plan_review.json", "拆单审查")
     if p:
+        pobj = None
+        with contextlib.suppress(Exception):
+            pobj = json.loads(_read(p))
         if _verdict_pass(p):
             if not _stage_ok(p, "plan"):
                 missing.append("03_plan_review.json 缺 _stage=plan")
@@ -179,6 +189,8 @@ def check_parent(d, ledger_path=None):
                 ok_list.append("03_plan_review.json")
         else:
             missing.append("03_plan_review.json 的 verdict 不是 PASS")
+        if not isinstance(pobj, dict) or (pobj.get("_inputs") or {}).get("task_sha") != parent_sha:
+            missing.append("03_plan_review.json._inputs.task_sha 与 01_parent 不符/缺失")
 
     subs_dir = d / "subtasks"
     subs = sorted(x for x in subs_dir.glob("*") if x.is_dir()) if subs_dir.is_dir() else []

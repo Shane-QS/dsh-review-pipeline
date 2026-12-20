@@ -87,9 +87,18 @@ def state_has(W, cmd, tid, task_sha):
     return False
 
 
-def bump_on_flag(tid):
+def bump_round(tid):
+    """round_guard --bump：轮数 +1；返回 (rc, rounds)。rounds 从输出里解析，解析不到为 None。"""
     rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "round_guard.py"), "--task", tid, "--bump"])
-    print((out or err or "").strip())
+    text = (out or err or "").strip()
+    if text:
+        print(text)
+    m = re.search(r"rounds=(\d+)", text)
+    return rc, (int(m.group(1)) if m else None)
+
+
+def bump_on_flag(tid):
+    rc, _round = bump_round(tid)
     return rc
 
 
@@ -322,8 +331,12 @@ def cmd_gate(a):
     rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "assert.py"), "--repo", repo,
                        "--task", str(D / "02_task.md"), "--log", str(log), "--emit-diff", str(diff)])
     if not is_pass(out) or rc != 0:
-        print("[sop] assert 没过:\n", (out or err)[-800:]); return 1
-    tid = load_toml(D / "02_task.md").get("id", D.name)
+        print("[sop] assert 没过:\n", (out or err)[-800:])
+        _rc_b, _round = bump_round(tid)
+        state_add(D.parent.parent, "round", tid, file_sha(D / "02_task.md"),
+                  {"reason": "assert_fail", "round": _round, "round_guard_rc": _rc_b})
+        print("进入 Round2：换模型 + 失败日志 + 回滚基线")
+        return 1
     sh([PY, "-X", "utf8", str(SCRIPTS / "review_pack.py"), "--repo", repo,
         "--task", str(D / "02_task.md"), "--base", "dsh/%s-before" % tid,
         "--assert-log", str(log), "--out", str(ctx)])
@@ -422,8 +435,17 @@ def deliverable_mds(W):
 
 
 def build_integration_context(W):
-    """集成判官的 context：覆盖表 + W 下的交付物 md 内容"""
+    """集成判官的 context：覆盖表 + 00_orig.txt（如有） + W 下的交付物 md 内容"""
+    W = Path(W)
     ctx = build_coverage(W)
+    orig = W / "00_orig.txt"
+    if orig.is_file():
+        try:
+            otxt = orig.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            otxt = ""
+        if otxt:
+            ctx = "## 主人原话（00_orig.txt）\n\n" + otxt + "\n\n" + ctx
     for name, txt in deliverable_mds(W):
         ctx += f"\n## 交付物: {name}\n\n{txt}\n"
     return ctx

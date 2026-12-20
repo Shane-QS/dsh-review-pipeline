@@ -159,6 +159,74 @@ def test_gate_flag_bumps(monkeypatch):
     assert any("--bump" in a for a in seen)
 
 
+def test_gate_assert_fail_bumps(tmp_path, monkeypatch, capsys):
+    from types import SimpleNamespace
+    W = tmp_path / "W"
+    D = W / "subtasks" / "C-1"
+    D.mkdir(parents=True)
+    (W / "01_parent.md").write_text("p", encoding="utf-8")
+    (W / "01_confirm.txt").write_text(
+        json.dumps({"text": "ok", "parent_sha": sop.file_sha(W / "01_parent.md")}),
+        encoding="utf-8")
+    (D / "02_task.md").write_text(
+        '# c\n```toml\nid = "C-1"\nallow = ["a.py"]\n```\n', encoding="utf-8")
+    (D / "03_draft.json").write_text(json.dumps({"verdict": "PASS"}), encoding="utf-8")
+    sop.state_add(W, "start", "C-1", sop.file_sha(D / "02_task.md"))
+    monkeypatch.setattr(sop, "tag_exists", lambda repo, tid: True)
+    seen = []
+
+    def fake_sh(args, cwd=None):
+        seen.append([str(x) for x in args])
+        if any("assert.py" in x for x in args):
+            return 1, "[assert] VERDICT: FAIL\n", ""
+        if any("round_guard.py" in x for x in args):
+            return 0, "[guard] C-1 rounds=1", ""
+        return 0, "", ""
+
+    monkeypatch.setattr(sop, "sh", fake_sh)
+    args = SimpleNamespace(repo=str(tmp_path / "r"), child_dir=str(D))
+    assert sop.cmd_gate(args) == 1
+    guard = [a for a in seen if any("round_guard.py" in x for x in a)]
+    assert guard and "--bump" in guard[0] and "C-1" in guard[0]
+    assert "进入 Round2" in capsys.readouterr().out
+    rows = [json.loads(l) for l in (W / ".sop" / "state.jsonl").read_text(
+        encoding="utf-8").splitlines() if l.strip()]
+    rounds = [r for r in rows if r.get("cmd") == "round"]
+    assert rounds and rounds[-1]["tid"] == "C-1" and rounds[-1]["reason"] == "assert_fail"
+    assert rounds[-1]["round"] == 1
+
+
+def test_state_file_legacy_fallback(tmp_path, monkeypatch):
+    import hashlib
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("dsh_assert_legacy", ROOT / "scripts" / "assert.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    monkeypatch.setenv("DSH_STATE_DIR", str(tmp_path / "newstate"))
+    h = hashlib.sha1(str(repo.resolve()).encode("utf-8")).hexdigest()[:8]
+    legacy = repo / "_probe" / "assert_state" / (repo.name + "-" + h) / "T-1.json"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text(json.dumps({"task": "T-1", "head": "base123"}), encoding="utf-8")
+    assert mod.state_file(repo, "T-1") == legacy
+    assert mod.state_load(repo, "T-1")["head"] == "base123"
+    new = mod.state_root() / (repo.name + "-" + h) / "T-1.json"
+    new.parent.mkdir(parents=True)
+    new.write_text(json.dumps({"task": "T-1", "head": "new456"}), encoding="utf-8")
+    assert mod.state_file(repo, "T-1") == new
+    assert mod.state_load(repo, "T-1")["head"] == "new456"
+
+
+def test_integrate_context_includes_orig(tmp_path):
+    (tmp_path / "00_orig.txt").write_text("ORIG-RAW-TEXT-9", encoding="utf-8")
+    (tmp_path / "00_kb.md").write_text("KB-CONTENT-1", encoding="utf-8")
+    (tmp_path / "subtasks").mkdir()
+    ctx = sop.build_integration_context(tmp_path)
+    assert "ORIG-RAW-TEXT-9" in ctx
+    assert "KB-CONTENT-1" in ctx
+
+
 def test_confirm_requires_tty(tmp_path, monkeypatch):
     import hashlib
     from types import SimpleNamespace
