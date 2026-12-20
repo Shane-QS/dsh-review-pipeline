@@ -142,3 +142,13 @@ python scripts/ask_claude.py "问题"
 python scripts/ask_claude.py "问题" --model anthropic/claude-opus-5.5
 python scripts/ask_claude.py --list
 ```
+---
+
+## v1.7：判官硬规矩清单（2026-12-20）
+
+`docs/judge-rules.md`（HR1..HR7）—— 判官审单时可直接给：
+
+```powershell
+python scripts/judge.py --stage draft --task <任务单.md> --orig <原话.txt> --rules docs/judge-rules.md
+```
+`--rules` 只用于 draft；冲突 → `REQ_CONFLICT`（引用规矩原文）。改清单必须重跑 golden。

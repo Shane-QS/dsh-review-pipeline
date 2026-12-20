@@ -34,6 +34,10 @@ def call(case, model, max_tokens=128000, timeout=120):
         m2 = "TASK-" + uuid.uuid4().hex[:12]
         user = ("【主人原话】" + NL + "<<<" + m1 + ">>>" + NL + case.get("orig", "") + NL + "<<<END-" + m1 + ">>>" + NL + NL
                 + "【任务单】" + NL + "<<<" + m2 + ">>>" + NL + case.get("task", "") + NL + "<<<END-" + m2 + ">>>")
+        if case.get("rules"):
+            m3 = "RULES-" + uuid.uuid4().hex[:12]
+            user += (NL + NL + "【硬规则清单】" + NL + "<<<" + m3 + ">>>" + NL
+                     + case.get("rules", "") + NL + "<<<END-" + m3 + ">>>")
     elif stage == "review":
         sysmsg = SYS_REVIEW
         m1 = "DIFF-" + uuid.uuid4().hex[:12]

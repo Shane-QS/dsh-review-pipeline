@@ -160,6 +160,7 @@ def main(argv=None):
     ap.add_argument("--diff", default="")
     ap.add_argument("--assert-log", default="")
     ap.add_argument("--children", nargs="+", default=[], help="--stage plan 必需：子任务单（文件/目录/glob）")
+    ap.add_argument("--rules", default="", help="--stage draft 可选：硬规矩清单文件（见 docs/judge-rules.md）")
     ap.add_argument("--model", default="anthropic/claude-sonnet-5.5")
     ap.add_argument("--max-tokens", type=int, default=128000)
     ap.add_argument("--timeout", type=int, default=120)
@@ -178,6 +179,11 @@ def main(argv=None):
         NL0 = chr(10)
         user = ("【主人原话】" + NL0 + "<<<" + m1 + ">>>" + NL0 + orig + NL0 + "<<<END-" + m1 + ">>>" + NL0 + NL0
                 + "【任务单】" + NL0 + "<<<" + m2 + ">>>" + NL0 + task + NL0 + "<<<END-" + m2 + ">>>")
+        if a.rules:
+            rules = Path(a.rules).read_text(encoding="utf-8")
+            m3 = "RULES-" + uuid.uuid4().hex[:12]
+            user += (NL0 + NL0 + "【硬规则清单】" + NL0 + "<<<" + m3 + ">>>" + NL0
+                     + rules + NL0 + "<<<END-" + m3 + ">>>")
     elif a.stage == "plan":
         sysmsg = SYS_PLAN
         if not a.children:
