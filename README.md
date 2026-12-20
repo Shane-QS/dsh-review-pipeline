@@ -126,3 +126,19 @@ python scripts/flow_check.py --tid <父id> --parent
 - `scripts/pipeline_health.py` —— 确定性体检：ledger / rounds / golden(latest) / kb_log → 指标 + 阈值 → 异常写 `docs/brain-inbox/<date>-intent-health.md`
 - golden v2：17 题（draft 5 + review 7 + plan 5）；结果里带 `prompt_sha` / `golden_sha`；写 `docs/golden/latest.json`
 - `docs/流程档位表.md` —— 小/大 × 个人/公司的档位选择
+---
+
+## 两种 Claude（2026-12-20）
+
+| | 流水线判官 | 聊天里「问一下 Claude」 |
+|---|---|---|
+| 模型 | `anthropic/claude-sonnet-5.5`（**固定**） | **当下最新/最强**（自动取 OpenRouter created 最新） |
+| 换模型 | 月度重审 + golden k3 才能换 | 随问随换（`--model`） |
+| 入口 | `judge.py` / `claude_review.py` | `scripts/ask_claude.py` |
+| golden / 账本 | 要 | 不要 / 不记 |
+
+```powershell
+python scripts/ask_claude.py "问题"
+python scripts/ask_claude.py "问题" --model anthropic/claude-opus-5.5
+python scripts/ask_claude.py --list
+```
