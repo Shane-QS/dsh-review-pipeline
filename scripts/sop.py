@@ -53,8 +53,30 @@ def extract_json(text):
     return None
 
 
+def is_pass_json(p):
+    try:
+        return json.loads(Path(p).read_text(encoding="utf-8")).get("verdict") == "PASS"
+    except (OSError, ValueError):
+        return False
+
+
+def kb_ok(W):
+    p = Path(W) / "00_kb.md"
+    try:
+        return p.exists() and bool(p.read_text(encoding="utf-8").strip())
+    except OSError:
+        return False
+
+
+def judge_rc_ok(rc):
+    return rc in (0, 3)
+
+
 def judge_json(args, out_path):
     rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "judge.py")] + args)
+    if not judge_rc_ok(rc):
+        print(f"[sop] judge rc={rc}（JUDGE_ERROR/异常）→ 不解析输出")
+        return rc, None
     obj = extract_json(out)
     if obj is None:
         print("[sop] judge 无可解析 JSON: rc=%s %s" % (rc, (err or out)[:300]))
@@ -130,6 +152,8 @@ def cmd_preflight(a):
     for f in ("00_orig.txt", "01_parent.md"):
         if not (W / f).exists():
             print("[sop] 缺", W / f); return 1
+    if not kb_ok(W):
+        print("[sop] 缺 00_kb.md（或为空）—— 先 kb_lookup --out 00_kb.md"); return 1
     rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "plan_check.py"),
                        "--parent", str(W / "01_parent.md"),
                        "--children", child_glob(W),
@@ -165,6 +189,8 @@ def cmd_child_draft(a):
 def cmd_start(a):
     if not require_confirm(Path(a.child_dir).resolve().parent.parent):
         return 1
+    if not is_pass_json(Path(a.child_dir) / "03_draft.json"):
+        print("[sop] 03_draft.json 不是 PASS —— 审单通过才能 start"); return 1
     _ok, _msg = parent_started(a.repo, Path(a.child_dir) / "02_task.md")
     if not _ok:
         print("[sop]", _msg)
@@ -202,6 +228,8 @@ def cmd_commit(a):
     D = Path(a.child_dir).resolve(); repo = a.repo
     if not require_confirm(D.parent.parent):
         return 1
+    if not is_pass_json(D / "05_review.json"):
+        print("[sop] 05_review.json 不是 PASS —— 复核通过才能提交"); return 1
     if not tag_exists(repo, load_toml(D / "02_task.md").get("id", D.name)):
         print("[sop] 还没 assert --start —— 先 start 再改代码"); return 1
     log = (D / "04_assert.log").read_text(encoding="utf-8", errors="replace")

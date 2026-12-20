@@ -71,3 +71,22 @@ def test_child_start_requires_parent_tag(tmp_path):
     g("tag", "dsh/P-1-before")
     ok, msg = sop.parent_started(str(r), t)
     assert ok
+
+
+def test_start_requires_draft_pass(tmp_path):
+    p = tmp_path / "03_draft.json"
+    p.write_text(json.dumps({"verdict": "FLAG"}), encoding="utf-8")
+    assert not sop.is_pass_json(p)
+    p.write_text(json.dumps({"verdict": "PASS"}), encoding="utf-8")
+    assert sop.is_pass_json(p)
+
+
+def test_judge_rc_gate():
+    assert sop.judge_rc_ok(0) and sop.judge_rc_ok(3)
+    assert not sop.judge_rc_ok(4)
+
+
+def test_preflight_requires_kb(tmp_path):
+    assert not sop.kb_ok(tmp_path)
+    (tmp_path / "00_kb.md").write_text("kb", encoding="utf-8")
+    assert sop.kb_ok(tmp_path)

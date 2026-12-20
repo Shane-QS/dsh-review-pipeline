@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """flow_check 的确定性单测（0 token）。"""
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -24,7 +25,9 @@ def _mk_child(d):
     (d / "02_task.md").write_text("task", encoding="utf-8")
     _pass_json(d / "03_draft.json", "draft")
     (d / "04_assert.log").write_text(PASS_LOG, encoding="utf-8")
-    _pass_json(d / "05_review.json", "review")
+    _obj = {"verdict": "PASS", "_stage": "review",
+            "_inputs": {"task_sha": hashlib.sha256(b"task").hexdigest()}}
+    (d / "05_review.json").write_text(json.dumps(_obj), encoding="utf-8")
 
 
 def test_single_ok(tmp_path):
@@ -104,3 +107,15 @@ def test_kb_missing_is_fail(tmp_path):
     _pass_json(tmp_path / "integration" / "05_review.json", "integration")
     _ok, missing = fc.check_parent(tmp_path)
     assert any("00_kb.md" in x for x in missing)
+
+
+def test_inputs_task_sha_binding(tmp_path):
+    _mk_child(tmp_path)
+    _ok, missing = fc.check_single(tmp_path)
+    assert not missing
+    p = tmp_path / "05_review.json"
+    obj = json.loads(p.read_text(encoding="utf-8"))
+    obj["_inputs"]["task_sha"] = "0" * 64
+    p.write_text(json.dumps(obj), encoding="utf-8")
+    _ok, missing = fc.check_single(tmp_path)
+    assert any("task_sha" in x for x in missing)

@@ -385,6 +385,9 @@ def main(argv=None):
         return 4
 
     obj["_stage"] = a.stage
+    import hashlib
+    obj["_inputs"] = {"task_sha": hashlib.sha256(task.encode("utf-8")).hexdigest(),
+                      "model": a.model, "prompt_sha": prompt_sha()}
     print(json.dumps(obj, ensure_ascii=False))
     _lg(obj.get("verdict"), obj.get("code"))
     if a.stage == "review" and obj.get("verdict") == "FLAG":

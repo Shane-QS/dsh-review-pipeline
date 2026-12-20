@@ -25,6 +25,7 @@ v1.5 大任务（父任务）用法：
 退出码：0 = 凭证齐 / 1 = 缺东西
 """
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -112,6 +113,13 @@ def check_single(d, fast=False):
                 missing.append("%s 的 _stage=%r（应为 %s）" % (fn, obj.get("_stage"), stg))
             else:
                 ok_list.append(fn)
+            if fn == "05_review.json":
+                try:
+                    tsha = hashlib.sha256((d / "02_task.md").read_bytes()).hexdigest()
+                except OSError:
+                    tsha = ""
+                if (obj.get("_inputs") or {}).get("task_sha") != tsha:
+                    missing.append("05_review.json._inputs.task_sha 与 02_task 不符/缺失")
 
     p = need("04_assert.log", "assert 日志")
     if p:
