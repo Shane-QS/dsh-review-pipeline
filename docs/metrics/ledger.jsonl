@@ -29,3 +29,5 @@
 {"kind": "judge", "stage": "integration", "model": "anthropic/claude-sonnet-5.5", "task": "T-20261221-02", "in_tokens": 12673, "out_tokens": 1970, "cost": 0.045046, "verdict": "PASS", "code": null, "ts": "2026-12-21T04:38:56"}
 {"kind": "judge", "stage": "draft", "model": "anthropic/claude-sonnet-5.5", "task": "T-20261221-04", "in_tokens": 2465, "out_tokens": 980, "cost": 0.01473, "verdict": "PASS", "code": null, "ts": "2026-12-21T04:47:59"}
 {"kind": "judge", "stage": "plan", "model": "anthropic/claude-sonnet-5.5", "task": "T-20261221-04", "in_tokens": 2832, "out_tokens": 759, "cost": 0.013254, "verdict": "PASS", "code": null, "ts": "2026-12-21T04:48:06"}
+{"kind": "judge", "stage": "draft", "model": "anthropic/claude-sonnet-5.5", "task": "T-20261221-04", "in_tokens": 2469, "out_tokens": 1430, "cost": 0.019238, "verdict": "FLAG", "code": "DRAFT_MISSING", "ts": "2026-12-21T04:48:27"}
+{"kind": "judge", "stage": "plan", "model": "anthropic/claude-sonnet-5.5", "task": "T-20261221-04", "in_tokens": 2820, "out_tokens": 517, "cost": 0.01081, "verdict": "PASS", "code": null, "ts": "2026-12-21T04:48:32"}
