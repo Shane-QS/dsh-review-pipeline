@@ -48,6 +48,21 @@ def fetch_models():
         return {m["id"]: m for m in json.load(r).get("data", [])}
 
 
+def exec_section(month=None, path=None):
+    """月度报告里的「执行层打分」节（不联网）；低分给换强模型结论。"""
+    import exec_score
+    p = path or exec_score.LOG
+    lines = ["## 执行层打分", ""]
+    lines += exec_score.report_lines(month, path=p)
+    sc = exec_score.scores(month, p)
+    bad = exec_score.alerts(sc)
+    if bad:
+        lines += ["", "**换强模型**：" + "、".join(bad)
+                  + " 月度分数偏低/错误过多 → 把执行器槽位换成更强模型（候选 openai/gpt-6.1-terra、openai/gpt-6.3-astra）；"
+                  "换模型后需重跑 golden + 回归。"]
+    return lines
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--write", action="store_true", help="写报告到 docs/model-review/YYYY-MM.md")
@@ -86,6 +101,9 @@ def main(argv=None):
         if not ok: missing += 1
         print("  %-18s %-40s %s" % (role, mid, "OK" if ok else "!! 下架"))
         lines.append("- %s: %s %s" % (role, mid, "OK" if ok else "!! 下架"))
+
+    lines += [""] + exec_section()
+    print("\n".join(exec_section()))
 
     lines += ["", "## 需要人工看的", "",
               "- https://benchlm.ai 排名（脚本抓不稳）：有没有新模型进前 10",

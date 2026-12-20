@@ -25,3 +25,13 @@ def test_over_limit_alert(tmp_path):
     sc = es.scores(path=p)
     assert sc["m2"]["events"] == 5
     assert es.alerts(sc) == ["m2"]
+
+
+def test_monthly_review_section(tmp_path):
+    import model_review as mr
+    p = tmp_path / "e.jsonl"
+    for _ in range(5):
+        es.add("m9", "x", severity=2, path=p)
+    txt = "\n".join(mr.exec_section(path=p))
+    assert "执行层打分" in txt
+    assert "换强模型" in txt and "golden" in txt
