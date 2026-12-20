@@ -28,3 +28,8 @@ def test_build_coverage(tmp_path):
     (d / "05_review.json").write_text(json.dumps({"verdict": "PASS"}), encoding="utf-8")
     txt = sop.build_coverage(tmp_path)
     assert "T-1-01" in txt and "A1" in txt and "PASS" in txt
+
+
+def test_is_pass_exact():
+    assert sop.is_pass("[assert] VERDICT: PASS\n")
+    assert not sop.is_pass("[assert] VERDICT: PASS_WITH_SKIP\n")

@@ -151,6 +151,8 @@ def validate(obj, stage):
                     icodes.append(it["code"])
             if obj.get("codes") is None:
                 obj["codes"] = icodes
+            elif isinstance(obj.get("codes"), list) and set(obj["codes"]) != set(icodes):
+                return "codes %r != codes from issues %r" % (obj["codes"], icodes)
             if obj.get("code") is None:
                 obj["code"] = icodes[0]
     code = obj.get("code")

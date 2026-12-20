@@ -70,3 +70,10 @@ def test_issues_multi():
                           "integration") is not None
     assert judge.validate({"verdict": "PASS", "code": None,
                            "issues": [{"code": "INT_MISSING", "reason": "a"}]}, "integration") is not None
+
+def test_codes_must_match_issues():
+    obj = {"verdict": "FLAG", "code": "INT_CONFLICT",
+           "codes": ["INT_CONFLICT"],
+           "issues": [{"code": "INT_CONFLICT", "reason": "a"},
+                      {"code": "INT_MISSING", "reason": "b"}]}
+    assert judge.validate(obj, "integration") is not None

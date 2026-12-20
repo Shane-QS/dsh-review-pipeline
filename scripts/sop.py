@@ -63,6 +63,11 @@ def judge_json(args, out_path):
     return rc, obj
 
 
+def is_pass(out):
+    """精确匹配一行 [assert] VERDICT: PASS（PASS_WITH_SKIP 不算）。"""
+    return any(ln.strip() == "[assert] VERDICT: PASS" for ln in out.splitlines())
+
+
 def child_glob(W):
     return str(Path(W) / "subtasks" / "*" / "02_task.md")
 
@@ -117,7 +122,7 @@ def cmd_gate(a):
     log = D / "04_assert.log"; diff = D / "04_diff.txt"; ctx = D / "05_context.md"
     rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "assert.py"), "--repo", repo,
                        "--task", str(D / "02_task.md"), "--log", str(log), "--emit-diff", str(diff)])
-    if "[assert] VERDICT: PASS" not in out or rc != 0:
+    if not is_pass(out) or rc != 0:
         print("[sop] assert 没过:\n", (out or err)[-800:]); return 1
     tid = load_toml(D / "02_task.md").get("id", D.name)
     sh([PY, "-X", "utf8", str(SCRIPTS / "review_pack.py"), "--repo", repo,
@@ -139,7 +144,7 @@ def cmd_commit(a):
     if not files:
         print("[sop] assert 日志里没有 changed 列表"); return 1
     tid = load_toml(D / "02_task.md").get("id", D.name)
-    msg = a.message or ("%s: %s" % (tid, tid))
+    msg = a.message or str(tid)
     rc, out, err = sh(["git", "-C", repo, "add", "--"] + files)
     if rc != 0:
         print("[sop] git add 失败:", (err or out)[:300]); return 1
@@ -189,7 +194,7 @@ def cmd_integrate(a):
     rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "assert.py"), "--repo", repo,
                        "--task", str(W / "01_parent.md"), "--log", str(inter / "04_assert.log"),
                        "--emit-diff", str(inter / "04_diff.txt")])
-    if "[assert] VERDICT: PASS" not in out or rc != 0:
+    if not is_pass(out) or rc != 0:
         print("[sop] 集成 assert 没过:\n", (out or err)[-800:]); return 1
     cov = inter / "05_coverage.md"
     cov.write_text(build_coverage(W), encoding="utf-8")
