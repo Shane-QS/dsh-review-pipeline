@@ -152,3 +152,25 @@ python scripts/ask_claude.py --list
 python scripts/judge.py --stage draft --task <任务单.md> --orig <原话.txt> --rules docs/judge-rules.md
 ```
 `--rules` 只用于 draft；冲突 → `REQ_CONFLICT`（引用规矩原文）。改清单必须重跑 golden。
+---
+
+## v1.8：隔离 / 冻结树哈希 / 上下文包 / 集成判官（2026-12-21）
+
+```powershell
+# 1) 执行器隔离
+python scripts/isolate.py new --repo <repo> --tid <tid> --dest <副本>
+python scripts/isolate.py diff --dir <副本> --out patch.diff
+python scripts/isolate.py apply --repo <repo> --patch patch.diff
+
+# 2) 冻结树哈希
+python scripts/tree_hash.py --repo <repo> --write tree.txt
+python scripts/tree_hash.py --repo <repo> --expect <hash> --head   # commit 后核对
+
+# 3) 上下文包
+python scripts/review_pack.py --repo <repo> --task <任务单> --base <tag> \
+    --assert-log <assert.log> --out 05_context.md
+
+# 4) 集成判官
+python scripts/judge.py --stage integration --task <父任务单> \
+    --diff <合并.diff> --assert-log <集成 assert.log> --context 05_context.md
+```

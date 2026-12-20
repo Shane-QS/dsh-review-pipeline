@@ -20,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
-from judge import SYS_DRAFT, SYS_REVIEW, SYS_PLAN, strip_fence, validate, get_key  # noqa: E402
+from judge import SYS_DRAFT, SYS_REVIEW, SYS_PLAN, SYS_INTEGRATION, strip_fence, validate, get_key  # noqa: E402
 
 GOLDEN = ROOT / "docs" / "golden" / "judge-golden.json"
 
@@ -45,6 +45,17 @@ def call(case, model, max_tokens=128000, timeout=120):
         user = ("【定稿任务单】" + NL + case.get("task", "") + NL + NL + "【git diff】" + NL + "<<<" + m1 + ">>>" + NL
                 + case.get("diff", "") + NL + "<<<END-" + m1 + ">>>" + NL + NL + "【assert 报告】" + NL + "<<<" + m2 + ">>>" + NL
                 + case.get("assert_log", "") + NL + "<<<END-" + m2 + ">>>")
+    elif stage == "integration":
+        sysmsg = SYS_INTEGRATION
+        m1 = "IDIFF-" + uuid.uuid4().hex[:12]
+        m2 = "ILOG-" + uuid.uuid4().hex[:12]
+        user = ("【父任务单】" + NL + case.get("task", "") + NL + NL + "【合并 diff】" + NL + "<<<" + m1 + ">>>" + NL
+                + case.get("diff", "") + NL + "<<<END-" + m1 + ">>>" + NL + NL + "【集成 assert 报告】" + NL + "<<<" + m2 + ">>>" + NL
+                + case.get("assert_log", "") + NL + "<<<END-" + m2 + ">>>")
+        if case.get("context"):
+            m3 = "ICTX-" + uuid.uuid4().hex[:12]
+            user += (NL + NL + "【覆盖表 / 交接摘要】" + NL + "<<<" + m3 + ">>>" + NL
+                     + case.get("context", "") + NL + "<<<END-" + m3 + ">>>")
     else:
         sysmsg = SYS_PLAN
         m1 = "PARENT-" + uuid.uuid4().hex[:12]
@@ -126,7 +137,7 @@ def main(argv=None):
     print("误 FLAG(该PASS判FLAG): %s ｜ 漏 FLAG(该FLAG判PASS): %s" % (fp or "无", fn or "无"))
 
     import hashlib
-    prompt_sha = hashlib.sha256((SYS_DRAFT + SYS_REVIEW + SYS_PLAN).encode("utf-8")).hexdigest()
+    prompt_sha = hashlib.sha256((SYS_DRAFT + SYS_REVIEW + SYS_PLAN + SYS_INTEGRATION).encode("utf-8")).hexdigest()
     golden_sha = hashlib.sha256(GOLDEN.read_bytes()).hexdigest()
     payload = {"model": a.model, "date": dt.date.today().isoformat(), "k": a.k,
                "n": len(cases), "ok": n_ok, "cost": round(cost, 4),

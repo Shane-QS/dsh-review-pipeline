@@ -103,7 +103,7 @@ def compute():
             try:
                 sys.path.insert(0, str(ROOT / "scripts"))
                 import judge
-                cur = hashlib.sha256((judge.SYS_DRAFT + judge.SYS_REVIEW + judge.SYS_PLAN)
+                cur = hashlib.sha256((judge.SYS_DRAFT + judge.SYS_REVIEW + judge.SYS_PLAN + judge.SYS_INTEGRATION)
                                      .encode("utf-8")).hexdigest()
             except Exception:
                 cur = None

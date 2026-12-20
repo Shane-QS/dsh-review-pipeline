@@ -37,3 +37,9 @@ def test_advice_type_and_truncate():
     obj = {"verdict": "PASS", "code": None, "advice": ["a", "b", "c"]}
     assert judge.validate(obj, "draft") is None
     assert obj["advice"] == ["a", "b"]
+
+
+def test_integration_codes():
+    for code in ("INT_MISSING", "INT_CONFLICT", "INT_REGRESSION"):
+        assert judge.validate({"verdict": "FLAG", "code": code, "reason": "x"}, "integration") is None
+    assert judge.validate({"verdict": "FLAG", "code": "MISSING_SPEC", "reason": "x"}, "integration")

@@ -666,6 +666,13 @@ def main(argv=None):
         lines.append("  %-20s %s %s" % (k, s, brief[:300]))
     if q:
         lines.append("[quality] " + "; ".join(q) + " → 建议重写（报主人拍板）")
+    try:
+        import tree_hash
+        res["tree"] = tree_hash.worktree_tree(repo)
+        lines.append("[assert] TREE_HASH: %s" % res["tree"])
+    except Exception as e:
+        res["tree"] = None
+        lines.append("[assert] TREE_HASH: ERROR %s" % str(e)[:120])
     lines.append("[assert] VERDICT: %s" % res["verdict"])
 
     if a.json:

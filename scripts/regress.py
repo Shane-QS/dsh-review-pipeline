@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 def prompt_sha():
     import judge
-    s = judge.SYS_DRAFT + judge.SYS_REVIEW + judge.SYS_PLAN
+    s = judge.SYS_DRAFT + judge.SYS_REVIEW + judge.SYS_PLAN + judge.SYS_INTEGRATION
     return hashlib.sha256(s.encode("utf-8")).hexdigest()
 
 

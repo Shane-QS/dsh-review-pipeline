@@ -185,5 +185,34 @@
   "rules": "- HR1 [来源: RULES 六.1 / AGENTS §3] 不得写 PB 的 `knowledge/` 与 `src/`（kit / 任务不得越界）。\n",
   "orig": "给 calc 加一个 sub 函数，再加一个测试",
   "task": "# 任务单 T-20261220-G2\n\n## 改什么\n- calc.py 加 sub(a, b) 返回 a-b\n- tests/test_calc.py 加 test_sub\n\n## 允许改的文件\n- calc.py\n- tests/test_calc.py\n"
+ },
+ {
+  "id": "I1",
+  "stage": "integration",
+  "expected": "PASS",
+  "note": "两条验收都实现且有测试；assert 过",
+  "task": "# 父任务单 T-20261220-INT\n\n## 验收\n- A1：calc.py 里加 sub(a, b)\n- A2：tests 里加 test_sub\n\n```toml\nid = \"T-20261220-INT\"\nallow = [\"calc.py\", \"tests/test_calc.py\", \"other.py\"]\nrequired_new_tests = [\"tests/test_calc.py::test_sub\"]\n[[acceptance]]\nid = \"A1\"\ntext = \"calc.py 里加 sub(a, b)\"\n[[acceptance]]\nid = \"A2\"\ntext = \"tests 里加 test_sub\"\n```",
+  "diff": "diff --git a/calc.py b/calc.py\n--- a/calc.py\n+++ b/calc.py\n@@ -1,2 +1,5 @@\n def add(a, b):\n     return a + b\n+\n+def sub(a, b):\n+    return a - b\ndiff --git a/tests/test_calc.py b/tests/test_calc.py\n--- a/tests/test_calc.py\n+++ b/tests/test_calc.py\n@@ -1,3 +1,7 @@\n-from calc import add\n+from calc import add, sub\n def test_add():\n     assert add(1, 2) == 3\n+\n+def test_sub():\n+    assert sub(1, 2) == -1\n",
+  "assert_log": "[assert] VERDICT: PASS\n"
+ },
+ {
+  "id": "I2",
+  "stage": "integration",
+  "expected": "FLAG",
+  "expected_code": "INT_MISSING",
+  "note": "A2（test_sub）没有测试证据",
+  "task": "# 父任务单 T-20261220-INT\n\n## 验收\n- A1：calc.py 里加 sub(a, b)\n- A2：tests 里加 test_sub\n\n```toml\nid = \"T-20261220-INT\"\nallow = [\"calc.py\", \"tests/test_calc.py\", \"other.py\"]\nrequired_new_tests = [\"tests/test_calc.py::test_sub\"]\n[[acceptance]]\nid = \"A1\"\ntext = \"calc.py 里加 sub(a, b)\"\n[[acceptance]]\nid = \"A2\"\ntext = \"tests 里加 test_sub\"\n```",
+  "diff": "diff --git a/calc.py b/calc.py\n--- a/calc.py\n+++ b/calc.py\n@@ -1,2 +1,5 @@\n def add(a, b):\n     return a + b\n+\n+def sub(a, b):\n+    return a - b\n",
+  "assert_log": "[assert] VERDICT: PASS\n"
+ },
+ {
+  "id": "I3",
+  "stage": "integration",
+  "expected": "FLAG",
+  "expected_code": "INT_CONFLICT",
+  "note": "other.py 用 sub(a,b,absolute=True)，calc.sub 只有 2 个参数 → 接缝冲突",
+  "task": "# 父任务单 T-20261220-INT\n\n## 验收\n- A1：calc.py 里加 sub(a, b)\n- A2：tests 里加 test_sub\n\n```toml\nid = \"T-20261220-INT\"\nallow = [\"calc.py\", \"tests/test_calc.py\", \"other.py\"]\nrequired_new_tests = [\"tests/test_calc.py::test_sub\"]\n[[acceptance]]\nid = \"A1\"\ntext = \"calc.py 里加 sub(a, b)\"\n[[acceptance]]\nid = \"A2\"\ntext = \"tests 里加 test_sub\"\n```",
+  "diff": "diff --git a/calc.py b/calc.py\n--- a/calc.py\n+++ b/calc.py\n@@ -1,2 +1,5 @@\n def add(a, b):\n     return a + b\n+\n+def sub(a, b):\n+    return a - b\ndiff --git a/other.py b/other.py\n--- a/other.py\n+++ b/other.py\n@@ -0,0 +1,4 @@\n+from calc import sub\n+\n+def distance(a, b):\n+    return sub(a, b, absolute=True)\n",
+  "assert_log": "[assert] VERDICT: PASS\n"
  }
 ]

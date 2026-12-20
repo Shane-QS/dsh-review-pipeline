@@ -1,0 +1,85 @@
+# -*- coding: utf-8 -*-
+"""tree_hash / isolate / review_pack 的确定性单测（临时 git 仓库，0 token）。"""
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import tree_hash
+import isolate as iso
+import review_pack as rp
+
+
+def g(repo, *args, check=True):
+    r = subprocess.run(["git", "-C", str(repo)] + list(args), capture_output=True,
+                       text=True, encoding="utf-8", errors="replace")
+    if check and r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return r
+
+
+def mk_repo(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    g(repo, "init", "-q")
+    g(repo, "config", "user.email", "t@example.com")
+    g(repo, "config", "user.name", "t")
+    (repo / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    g(repo, "add", "-A")
+    g(repo, "commit", "-q", "-m", "init")
+    return repo
+
+
+def test_tree_hash_changes(tmp_path):
+    repo = mk_repo(tmp_path)
+    h1 = tree_hash.worktree_tree(repo)
+    (repo / "calc.py").write_text("def add(a, b):\n    return a + b + 1\n", encoding="utf-8")
+    h2 = tree_hash.worktree_tree(repo)
+    assert h1 != h2
+    assert tree_hash.head_tree(repo) == h1
+
+
+def test_tree_hash_expect_file(tmp_path):
+    repo = mk_repo(tmp_path)
+    h = tree_hash.worktree_tree(repo)
+    p = tmp_path / "tree.txt"
+    rc = tree_hash.main(["--repo", str(repo), "--write", str(p), "--expect", h])
+    assert rc == 0 and p.read_text(encoding="utf-8").strip() == h
+
+
+def test_isolate_roundtrip(tmp_path):
+    repo = mk_repo(tmp_path)
+    g(repo, "tag", "dsh/T1-before")
+    dest = tmp_path / "sandbox"
+    assert iso.main(["new", "--repo", str(repo), "--tid", "T1", "--dest", str(dest)]) == 0
+    assert dest.exists()
+    remotes = g(dest, "remote").stdout.strip()
+    assert remotes == ""
+    (dest / "calc.py").write_text("def add(a, b):\n    return a + b\n\ndef sub(a, b):\n    return a - b\n", encoding="utf-8")
+    patch = tmp_path / "out.patch"
+    assert iso.main(["diff", "--dir", str(dest), "--out", str(patch)]) == 0
+    assert "def sub" in patch.read_text(encoding="utf-8")
+    assert iso.main(["apply", "--repo", str(repo), "--patch", str(patch)]) == 0
+    assert "def sub" in (repo / "calc.py").read_text(encoding="utf-8")
+
+
+def test_review_pack(tmp_path):
+    repo = mk_repo(tmp_path)
+    base = g(repo, "rev-parse", "HEAD").stdout.strip()
+    (repo / "calc.py").write_text("def add(a, b):\n    return a + b\n\ndef sub(a, b):\n    return a - b\n", encoding="utf-8")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_calc.py").write_text(
+        "def test_sub():\n    assert True\n", encoding="utf-8")
+    g(repo, "add", "-N", ".")
+    d = g(repo, "diff", base).stdout
+    log = tmp_path / "assert.log"
+    log.write_text("[assert] TREE_HASH: abc\n[assert] VERDICT: PASS\n", encoding="utf-8")
+    out = tmp_path / "ctx.md"
+    diff_file = tmp_path / "d.diff"
+    diff_file.write_text(d, encoding="utf-8")
+    rc = rp.main(["--repo", str(repo), "--task", str(diff_file), "--base", base,
+                  "--diff", str(diff_file), "--assert-log", str(log), "--out", str(out)])
+    assert rc == 0
+    txt = out.read_text(encoding="utf-8")
+    assert "变更清单" in txt and "def sub" in txt and "test_sub" in txt
