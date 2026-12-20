@@ -133,3 +133,8 @@ def test_children_dir_nested(tmp_path):
     assert rc == 0
     d = json.loads(out.read_text(encoding="utf-8"))
     assert d["ok"] is True and len(d["children"]) == 2
+
+def test_overlap_no_false_positive():
+    assert pc.pat_overlap("src/*.py", "src/*.txt") is False
+    assert pc.pat_overlap("src/*.py", "src/test_*.py") is True
+    assert pc.pat_overlap("calc.py", "calc.py") is True

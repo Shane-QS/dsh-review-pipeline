@@ -53,6 +53,12 @@ def norm(s):
     return str(s).replace("\\", "/").lower()
 
 
+def _glob_suffix(p):
+    base = p.rsplit("/", 1)[-1]
+    i = max(base.rfind("*"), base.rfind("?"), base.rfind("]"))
+    return base if i < 0 else base[i + 1:]
+
+
 def pat_overlap(p, q):
     p, q = norm(p), norm(q)
     if p == q:
@@ -65,7 +71,8 @@ def pat_overlap(p, q):
         if fnmatch.fnmatch(q, p) or fnmatch.fnmatch(p, q):
             return True
         if p.rsplit("/", 1)[0] == q.rsplit("/", 1)[0]:
-            return True
+            sp, sq = _glob_suffix(p), _glob_suffix(q)
+            return not (sp and sq and sp != sq)
     return False
 
 
