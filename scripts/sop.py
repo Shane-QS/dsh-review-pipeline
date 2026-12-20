@@ -121,6 +121,8 @@ def judge_rc_ok(rc):
 
 def judge_json(args, out_path):
     rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "judge.py")] + args + ["--out", str(out_path)])
+    if err and "⚠" in err:
+        print(err.strip())
     if not judge_rc_ok(rc):
         print(f"[sop] judge rc={rc}（JUDGE_ERROR/异常）→ 不解析输出")
         return rc, None
@@ -192,11 +194,24 @@ def tag_exists(repo, tid):
     return rc == 0
 
 
+def _isatty():
+    try:
+        return bool(sys.stdin.isatty())
+    except OSError:
+        return False
+
+
 def cmd_confirm(a):
     import hashlib
     W = Path(a.workdir).resolve()
+    if not _isatty():
+        print("[sop] confirm 必须在真终端里跑（stdin 不是 tty）")
+        return 1
     pp = W / "01_parent.md"
     sha = hashlib.sha256(pp.read_bytes()).hexdigest() if pp.exists() else ""
+    if getattr(a, "challenge", "") != sha[:6]:
+        print(f"[sop] challenge 不符：请手敲父单 sha 前 6 位（{sha[:6]}）→ 加 --challenge 再跑")
+        return 1
     rec = {"text": a.text.strip(), "parent_sha": sha}
     (W / "01_confirm.txt").write_text(json.dumps(rec, ensure_ascii=False) + "\n", encoding="utf-8")
     print("[sop] 已记录确认 ->", W / "01_confirm.txt")
@@ -268,6 +283,8 @@ def cmd_gate(a):
     D = Path(a.child_dir).resolve(); repo = a.repo
     if not require_confirm(D.parent.parent):
         return 1
+    if not is_pass_json(D / "03_draft.json"):
+        print("[sop] 03_draft.json 不是 PASS —— 审单通过才能 gate"); return 1
     tid = load_toml(D / "02_task.md").get("id", D.name)
     if not state_has(D.parent.parent, "start", tid, file_sha(D / "02_task.md")):
         print("[sop] 状态机：没有 start 成功记录（或 task_sha 不符）→ 拒绝 gate"); return 1
@@ -415,7 +432,7 @@ def main(argv=None):
     p = sub.add_parser("commit"); p.add_argument("--repo", required=True); p.add_argument("--child-dir", required=True); p.add_argument("--message", default="")
     p = sub.add_parser("integrate"); p.add_argument("--repo", required=True); p.add_argument("--workdir", required=True)
     p = sub.add_parser("status"); p.add_argument("--workdir", required=True)
-    p = sub.add_parser("confirm"); p.add_argument("--workdir", required=True); p.add_argument("--text", required=True)
+    p = sub.add_parser("confirm"); p.add_argument("--workdir", required=True); p.add_argument("--text", required=True); p.add_argument("--challenge", default="")
     a = ap.parse_args(argv)
 
     fn = {"preflight": cmd_preflight, "plan": cmd_plan, "child-draft": cmd_child_draft,

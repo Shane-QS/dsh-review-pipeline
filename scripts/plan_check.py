@@ -159,13 +159,19 @@ def main(argv=None):
         tr = str(d.get("track", "standard")).lower()
         if tr not in ("fast", "standard"):
             problems.append("%s 的 track=%r 非法（只许 fast|standard）" % (cid, tr))
+        _deps = d.get("depends_on")
+        if isinstance(_deps, str):
+            _deps = [_deps] if _deps.strip() else [""]
         kids.append({"file": f, "id": cid, "parent": d.get("parent"),
                      "covers": list(d.get("covers") or []),
-                     "depends_on": list(d.get("depends_on") or []),
+                     "depends_on": list(_deps or []),
                      "allow": list(d.get("allow") or []),
                      "required_new_tests": list(d.get("required_new_tests") or []),
                      "track": tr,
                      "no_new_tests_reason": d.get("no_new_tests_reason", "")})
+
+    for k in kids:
+        by_id[k["id"]]["depends_on"] = k["depends_on"]
 
     covered = set()
     for k in kids:

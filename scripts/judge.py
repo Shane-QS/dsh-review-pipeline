@@ -412,7 +412,7 @@ def main(argv=None):
             import exec_score
             msg = exec_score.live_alert()
             if msg:
-                print(msg)
+                print(msg, file=sys.stderr)
         except (ImportError, OSError, ValueError) as e:
             print("[exec_score] warn:", e)
     return 3 if obj.get("verdict") == "FLAG" else 0

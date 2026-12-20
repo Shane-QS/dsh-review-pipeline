@@ -119,3 +119,19 @@ def test_inputs_task_sha_binding(tmp_path):
     p.write_text(json.dumps(obj), encoding="utf-8")
     _ok, missing = fc.check_single(tmp_path)
     assert any("task_sha" in x for x in missing)
+
+
+def test_ledger_out_sha_crosscheck(tmp_path):
+    _mk_child(tmp_path)
+    led = tmp_path / "ledger.jsonl"
+    rows = []
+    for fn in ("03_draft.json", "05_review.json"):
+        obj = json.loads((tmp_path / fn).read_text(encoding="utf-8"))
+        sha = hashlib.sha256(json.dumps(obj, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+        rows.append({"out_sha": sha})
+    led.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    _ok, missing = fc.check_single(tmp_path, ledger_path=led)
+    assert not missing
+    led.write_text("", encoding="utf-8")
+    _ok, missing = fc.check_single(tmp_path, ledger_path=led)
+    assert any("out_sha" in x for x in missing)

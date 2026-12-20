@@ -157,3 +157,16 @@ def test_gate_flag_bumps(monkeypatch):
     monkeypatch.setattr(sop, "sh", fake_sh)
     sop.bump_on_flag("T-1")
     assert any("--bump" in a for a in seen)
+
+
+def test_confirm_requires_tty(tmp_path, monkeypatch):
+    import hashlib
+    from types import SimpleNamespace
+    (tmp_path / "01_parent.md").write_text("p", encoding="utf-8")
+    args = SimpleNamespace(workdir=str(tmp_path), text="ok", challenge="")
+    monkeypatch.setattr(sop, "_isatty", lambda: False)
+    assert sop.cmd_confirm(args) == 1
+    monkeypatch.setattr(sop, "_isatty", lambda: True)
+    assert sop.cmd_confirm(args) == 1
+    args.challenge = hashlib.sha256(b"p").hexdigest()[:6]
+    assert sop.cmd_confirm(args) == 0

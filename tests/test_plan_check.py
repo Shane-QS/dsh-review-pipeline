@@ -144,3 +144,10 @@ def test_depends_on_invalid(tmp_path):
     rc, res = _run(tmp_path, PARENT, [C1, c2])
     assert rc == 1
     assert any("不存在" in x for x in res["problems"])
+
+
+def test_depends_on_scalar_empty(tmp_path):
+    c1 = C1.replace('depends_on = []', 'depends_on = ""')
+    rc, res = _run(tmp_path, PARENT, [c1, C2])
+    assert rc == 1
+    assert any("不存在" in x for x in res["problems"])

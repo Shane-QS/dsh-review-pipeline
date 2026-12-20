@@ -78,7 +78,16 @@ def _tree_hash(t):
     return m.group(1) if m else None
 
 
-def check_single(d, fast=False):
+def _out_sha_ok(obj, ledger_path):
+    try:
+        rows = [json.loads(l) for l in Path(ledger_path).read_text(encoding="utf-8").splitlines() if l.strip()]
+    except (OSError, ValueError):
+        return False
+    sha = hashlib.sha256(json.dumps(obj, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    return any(r.get("out_sha") == sha for r in rows)
+
+
+def check_single(d, fast=False, ledger_path=None):
     """查一个v1单件目录；返回 (ok_list, missing)。"""
     missing, ok_list = [], []
 
@@ -120,6 +129,8 @@ def check_single(d, fast=False):
                     tsha = ""
                 if (obj.get("_inputs") or {}).get("task_sha") != tsha:
                     missing.append("05_review.json._inputs.task_sha 与 02_task 不符/缺失")
+            if ledger_path and not _out_sha_ok(obj, ledger_path):
+                missing.append(f"{fn} 在 ledger 里没有同 out_sha 的记录")
 
     p = need("04_assert.log", "assert 日志")
     if p:
@@ -133,7 +144,7 @@ def check_single(d, fast=False):
     return ok_list, missing
 
 
-def check_parent(d):
+def check_parent(d, ledger_path=None):
     missing, ok_list = [], []
 
     def need(rel, what):
@@ -174,7 +185,7 @@ def check_parent(d):
     if not subs:
         missing.append("subtasks/ 下没有子任务目录")
     for sd in subs:
-        ok2, miss2 = check_single(sd, fast=False)
+        ok2, miss2 = check_single(sd, fast=False, ledger_path=ledger_path)
         if miss2:
             missing += ["subtasks/%s: %s" % (sd.name, m) for m in miss2]
         else:
@@ -223,12 +234,14 @@ def main(argv=None):
     ap.add_argument("--parent", action="store_true", help="大任务（父任务）工件检查")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--repo", default="", help="父任务：用 git 核对 TREE_HASH == HEAD^{tree}")
+    ap.add_argument("--ledger", default="")
     a = ap.parse_args(argv)
 
     d = Path(a.dir) if a.dir else (WORKROOT / a.tid)
     warnings = []
+    led = a.ledger or str(ROOT / "docs" / "metrics" / "ledger.jsonl")
     if a.parent:
-        ok_list, missing = check_parent(d)
+        ok_list, missing = check_parent(d, ledger_path=led)
         if a.repo:
             import subprocess
             th = _tree_hash(_read(d / "integration" / "04_assert.log"))
@@ -239,7 +252,7 @@ def main(argv=None):
                 missing.append("TREE_HASH != HEAD^{tree}（审的与提交的不是同一棵树）")
     
     else:
-        ok_list, missing = check_single(d, fast=a.fast)
+        ok_list, missing = check_single(d, fast=a.fast, ledger_path=led)
 
     res = {"tid": a.tid, "dir": str(d), "fast": a.fast, "parent": a.parent, "ok": not missing,
            "ok_items": ok_list, "missing": missing, "warnings": warnings}

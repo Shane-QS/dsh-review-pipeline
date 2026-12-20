@@ -42,7 +42,7 @@
 ## 4. 判官/配置纪律（这几条踩过）
 - **判官输出混日志**：`[judge:stage] stop=...` 会先打一行；保存成 JSON 文件时只保留 `{...}` 那个对象（或先重定向到 .txt 再提取）→ 否则 flow_check 判"不是合法 JSON"
 - **判官写 ledger**：每次 draft/review/integration 调用后，ledger.jsonl 会脏 → 下一 `assert --start` 会被拒 → 当场单独 commit ledger
-- **改判官输入指纹（prompt / judge-rules / 题集）**：必须 `judge_golden.py --k 3`（22/22）刷新 latest；没过不许手动改 latest
+- **改判官输入指纹（prompt / judge-rules / 题集）**：必须 `judge_golden.py --k 1`（8 题最小 smoke，主人定）刷新 latest；没过不许手动改 latest
 - **golden 掉分**：先判断「判官退化」还是「题有歧义」。**一题只考一类硬伤**；歧义题要修（补 diff 等）再重跑
 - **任务单改了**：`--relock`（记原因）+ 必要的话重跑 draft/plan
 - **JUDGE_ERROR(exit 4)**：停机报人，不进 Round2、不自动重试
