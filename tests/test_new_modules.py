@@ -83,3 +83,18 @@ def test_review_pack(tmp_path):
     assert rc == 0
     txt = out.read_text(encoding="utf-8")
     assert "变更清单" in txt and "def sub" in txt and "test_sub" in txt
+
+
+def test_isolate_patch_excludes_meta(tmp_path):
+    repo = mk_repo(tmp_path)
+    g(repo, "tag", "dsh/T2-before")
+    dest = tmp_path / "sandbox"
+    assert iso.main(["new", "--repo", str(repo), "--tid", "T2", "--dest", str(dest)]) == 0
+    (dest / "calc.py").write_text(
+        "def add(a, b):\n    return a + b\n\ndef sub(a, b):\n    return a - b\n", encoding="utf-8")
+    patch = tmp_path / "out.patch"
+    assert iso.main(["diff", "--dir", str(dest), "--out", str(patch)]) == 0
+    txt = patch.read_text(encoding="utf-8")
+    files = [l.split(" b/", 1)[1].strip() for l in txt.splitlines() if l.startswith("diff --git ")]
+    assert ".isolate.json" not in txt
+    assert files == ["calc.py"]

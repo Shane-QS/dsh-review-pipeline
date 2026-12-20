@@ -65,7 +65,8 @@ def main(argv=None):
             print("[isolate] checkout 失败:", (e or "")[:300]); return 1
         sh(["git", "-C", str(dest), "remote", "remove", "origin"])
         meta = {"repo": str(repo), "tid": x.tid, "base": base_sha, "created": time.strftime("%Y-%m-%d %H:%M:%S")}
-        (dest / ".isolate.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+        meta_path = Path(str(dest) + ".isolate.json")
+        meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
         print("[isolate] 副本:", dest)
         print("[isolate] base:", base_sha[:12], "（origin 已删，不能 push）")
         print("[isolate] 让执行器只在这个目录里改；改完 isolate diff → git apply 回主仓")
@@ -75,7 +76,7 @@ def main(argv=None):
         src = Path(x.dir).resolve()
         meta = {}
         try:
-            meta = json.loads((src / ".isolate.json").read_text(encoding="utf-8"))
+            meta = json.loads(Path(str(src) + ".isolate.json").read_text(encoding="utf-8"))
         except Exception:
             pass
         base = meta.get("base", "HEAD")
