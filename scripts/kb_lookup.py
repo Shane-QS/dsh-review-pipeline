@@ -6,7 +6,7 @@
       --out .dsh-work/<tid>/00_kb.md [--top 3] [--note 关键词] [--rerank]
 
 两条通道：
-  1) FTS：调 D:/DSH-Kit/src/pb/search_cli.py（只索引 notes/prefs/facts）
+  1) FTS：调 D:/DSH-Kit/src/pb/search_cli.py（只索引 notes/prefs/facts）；一律 --json --no-log
   2) 直读 grep：lessons.md / taste.md / conflicts.md / docs/方法论索引.md / 知识库可借鉴清单.md
      （这些不在 FTS 里 —— 最该给流水线看的治理层）
 
@@ -37,10 +37,39 @@ LOG = Path(__file__).resolve().parent.parent / "docs" / "metrics" / "kb_log.json
 MAX_TERMS = 4
 
 
+def _extract_json(s):
+    """search_cli --json 的 stdout 里找 JSON（前面可能带 jieba 的日志）。"""
+    i = s.find("{")
+    if i < 0:
+        return None
+    try:
+        obj, _ = json.JSONDecoder().raw_decode(s[i:])
+        return obj
+    except Exception:
+        return None
+
+
+def _render_hits(data):
+    hits = data.get("hits") or []
+    out = []
+    for h in hits:
+        out.append("### %s. %s  `%s`  (score %s)" % (h.get("rank"), h.get("title"),
+                                                     h.get("path"), h.get("score")))
+        t = (h.get("text") or "").strip()
+        if t:
+            out.append(t)
+        if h.get("source"):
+            out.append("- 来源：%s" % h.get("source"))
+        out.append("")
+    return "\n".join(out).strip()
+
+
 def run_fts(query, top, note, rerank):
+    """调 PB 检索：一律 --json --no-log（PB 2026-12-20 加的；不再往 src/pb/out 写日志）。"""
     if not (SEARCH_PY.exists() and SEARCH_CLI.exists()):
-        return {"ok": False, "reason": "search_cli 不存在", "out": ""}
-    cmd = [str(SEARCH_PY), "-X", "utf8", str(SEARCH_CLI), query, "--top", str(top)]
+        return {"ok": False, "reason": "search_cli 不存在", "out": "", "hits": 0}
+    cmd = [str(SEARCH_PY), "-X", "utf8", str(SEARCH_CLI), query, "--top", str(top),
+           "--json", "--no-log"]
     if note:
         cmd += ["--note", note]
     if rerank:
@@ -49,10 +78,14 @@ def run_fts(query, top, note, rerank):
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=180)
     except Exception as e:
-        return {"ok": False, "reason": "调用失败: %s" % e, "out": ""}
-    out = (r.stdout or "") + (r.stderr or "")
-    miss = ("未命中" in out) or ("⚠️" in out) or (r.returncode != 0)
-    return {"ok": not miss, "reason": "" if not miss else "未命中/警告", "out": out}
+        return {"ok": False, "reason": "调用失败: %s" % e, "out": "", "hits": 0}
+    data = _extract_json(r.stdout or "")
+    if data is None:
+        return {"ok": False, "reason": "输出不是 JSON", "out": (r.stdout or "")[:2000], "hits": 0}
+    hits = data.get("hits") or []
+    if data.get("miss") or not hits:
+        return {"ok": False, "reason": "未命中", "out": "", "hits": 0}
+    return {"ok": True, "reason": "", "out": _render_hits(data), "hits": len(hits)}
 
 
 def grep_gov(query):

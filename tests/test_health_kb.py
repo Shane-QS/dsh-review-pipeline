@@ -37,3 +37,15 @@ def test_kb_grep(tmp_path, monkeypatch):
     monkeypatch.setattr(kb, "GOV_FILES", [f])
     hits = kb.grep_gov("拆单 验收")
     assert hits and "拆单" in hits[0][2]
+
+
+def test_kb_extract_json_and_render():
+    s = "jieba log line\n{\"hits\": [{\"rank\": 1, \"title\": \"T\", \"path\": \"p\", \"score\": -1, \"text\": \"x\", \"source\": \"s\"}], \"miss\": false}"
+    d = kb._extract_json(s)
+    assert d and d["hits"][0]["title"] == "T"
+    out = kb._render_hits(d)
+    assert "T" in out and "x" in out
+
+
+def test_kb_extract_json_bad():
+    assert kb._extract_json("no json here") is None
