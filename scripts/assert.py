@@ -35,6 +35,14 @@ ROOT = Path(__file__).resolve().parent.parent
 
 JUNK = ("__pycache__/", ".pytest_cache/", ".ruff_cache/")
 
+# 流水线工具自己写的 metrics：不算执行器改动（不计越权/行数/密钥扫描）
+TOOL_METRICS = ("docs/metrics/ledger.jsonl", "docs/metrics/rounds.json", "docs/metrics/kb_log.jsonl")
+
+
+def is_tool_metric(p):
+    return str(p).replace("\\", "/").lower() in TOOL_METRICS
+
+
 PY = sys.executable          # main() 里按任务单 python 字段覆盖
 _SENSITIVE_ENV_NAMES = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY")
 _BIG_IGNORED = (".venv/", "venv/", "node_modules/", "dist/", "build/", ".mypy_cache/", ".tox/", ".idea/", ".vscode/")
@@ -246,7 +254,9 @@ def diff_numstat(repo, base):
     add = dele = 0
     for l in out.splitlines():
         p = l.split("\t")
-        if len(p) >= 2 and p[0].isdigit():
+        if len(p) >= 3 and p[0].isdigit():
+            if is_tool_metric(p[2].strip()):
+                continue
             add += int(p[0]); dele += int(p[1])
     return add, dele
 
@@ -404,10 +414,17 @@ def mask_secret(line):
 
 
 def added_lines(repo, base, files):
+    wanted = {str(f).replace("\\", "/").lower() for f in (files or [])}
     out_lines = []
+    cur = None
     rc, out, _ = git(repo, "diff", "-U0", "--no-color", base)
     for l in out.splitlines():
-        if l.startswith("+") and not l.startswith("+++"):
+        if l.startswith("+++ "):
+            cur = l[4:].strip()
+            cur = cur.removeprefix("b/")
+            cur = None if cur == "/dev/null" else cur.replace("\\", "/").lower()
+            continue
+        if l.startswith("+") and not l.startswith("+++") and (not wanted or cur in wanted):
             out_lines.append(l[1:])
     return out_lines
 
@@ -532,10 +549,12 @@ def main(argv=None):
         res["checks"]["task_locked"] = {"ok": True}
     dnames = diff_names(repo, base)
     ch, un = status_files(repo)
-    all_changed = sorted(set(dnames) | set(ch) | set(un))
+    raw_changed = sorted(set(dnames) | set(ch) | set(un))
+    all_changed = [f for f in raw_changed if not is_tool_metric(f)]
     res["changed_files"] = all_changed
+    res["ignored_metrics"] = [f for f in raw_changed if is_tool_metric(f)]
     add, dele = diff_numstat(repo, base)
-    add += untracked_lines(repo, un)
+    add += untracked_lines(repo, [f for f in un if not is_tool_metric(f)])
     res["diff_lines"] = [add, dele]
 
     # 1) 越权（allow 为空 → FAIL）
@@ -543,7 +562,7 @@ def main(argv=None):
     if not allow:
         res["checks"]["out_of_scope"] = {"ok": False, "detail": "allow 为空 → FAIL（不放行）"}
     else:
-        viol = sorted(f for f in all_changed if f != "docs/metrics/ledger.jsonl" and not allow_match(f, allow))
+        viol = sorted(f for f in all_changed if not allow_match(f, allow))
         res["checks"]["out_of_scope"] = {"ok": not viol, "allow": allow, "violating": viol}
     _cur_ign = ignored_snapshot(repo)
     _base_ign = (st or {}).get("ignored")
@@ -685,7 +704,7 @@ def main(argv=None):
         if has_secret(l):
             leaks.append(mask_secret(l.strip()[:160]))
     # untracked 整份也扫
-    for f in un:
+    for f in [x for x in un if not is_tool_metric(x)]:
         try:
             for l in open(repo / f, encoding="utf-8", errors="ignore"):
                 if has_secret(l):

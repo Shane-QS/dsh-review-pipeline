@@ -3,7 +3,7 @@
 > 一句话：**先 start 再动手；判官一跑就收账；allow 先对齐；集成前先对父 allow。**
 
 ## 0. 开工前（父单）
-- [ ] `git status --short` 必须是空（脏了先处理：ledger 单独 commit / 其它清掉）
+- [ ] `git status --short` 必须是空（脏了先处理：metrics 三表交给 `sop commit` 的 `commit_ledger` 提交；其它清掉）
 - [ ] 写 `00_orig.txt`（主人原话，逐字）
 - [ ] `kb_lookup.py` 查库 → `00_kb.md`（写父单前必做；不做的话 flow_check 会 WARN）
 - [ ] 写 `01_parent.md`：acceptance A1..An、父 allow、required_new_tests
@@ -28,7 +28,7 @@
 - [ ] 判官 PASS 后：
   - [ ] `git add` 只加 allow 内的文件 → commit
   - [ ] `tree_hash.py --repo . --expect <TREE_HASH> --head` 核对
-  - [ ] 然后单独 `git add docs/metrics/ledger.jsonl` → commit（ledger 不算子单改动）
+  - [ ] metrics 三表（`ledger.jsonl` / `rounds.json` / `kb_log.jsonl`）不算子单改动；`commit_ledger` 有脏就一起提交
 - [ ] FLAG / assert FAIL → 换模型 Round2（回滚）；JUDGE_ERROR → 停，报人
 
 ## 3. 收尾（集成）
@@ -41,15 +41,15 @@
 
 ## 4. 判官/配置纪律（这几条踩过）
 - **判官输出混日志**：`[judge:stage] stop=...` 会先打一行；保存成 JSON 文件时只保留 `{...}` 那个对象（或先重定向到 .txt 再提取）→ 否则 flow_check 判"不是合法 JSON"
-- **判官写 ledger**：每次 draft/review/integration 调用后，ledger.jsonl 会脏 → 下一 `assert --start` 会被拒 → 当场单独 commit ledger
+- **判官写 ledger / round_guard 写 rounds / kb_lookup 写 kb_log**：这三张 metrics 表已从 assert 的改动统计里剔除（不计越权/行数/密钥扫描），由 `sop.commit_ledger` 有脏就一起提交
 - **改判官输入指纹（prompt / judge-rules / 题集）**：必须 `judge_golden.py --k 1`（8 题最小 smoke，主人定）刷新 latest；没过不许手动改 latest
 - **golden 掉分**：先判断「判官退化」还是「题有歧义」。**一题只考一类硬伤**；歧义题要修（补 diff 等）再重跑
 - **任务单改了**：`--relock`（记原因）+ 必要的话重跑 draft/plan
 - **JUDGE_ERROR(exit 4)**：停机报人，不进 Round2、不自动重试
 
 ## 5. 还没做成的「办法」（P1/P2 待办）
-- `judge.py` 加 `--out <file>`：直接写纯 JSON（省掉手动清洗）
-- `assert.py` 容忍 ledger 变化（或 ledger 挪出仓库）——现在靠 SOP 手工 commit
+- ~~`judge.py` 加 `--out <file>`~~（已做：`sop.judge_json` 直接读纯 JSON）
+- ~~`assert.py` 容忍 ledger 变化~~（已做：metrics 三表白名单，`commit_ledger` 一起提交）
 - SYS_INTEGRATION 加「同时命中多类时优先级」+ golden 题只考一类
 
 ## 怎么跑（`scripts/sop.py` 把上面的固定步骤写成代码）
@@ -99,3 +99,41 @@ python scripts/sop.py status      --workdir W
 - 任务单的**验收必须写明「迁移」或「兼容回退」**；没写视为任务单不完整，审单应打回。
 - **执行器负责实现迁移/兼容**：新路径为默认，旧路径/旧格式必须仍能读（新路径找不到就回退旧路径），旧调用方不失效；不许只写新路径、把旧数据丢在原地。
 - **验证必须有一条测试**覆盖旧路径/旧格式的读取（迁移前后都能跑通）。
+
+## 28. 调度边界清单（T-20261221-13，2026-12-21）
+
+### 28.1 调度官能碰什么（A1）
+- 调度官只写/改任务单与工件（`.dsh-work/<tid>/` 下的 txt/md/json、`01_confirm.txt`）、调脚本（sop / judge / assert / kb_lookup / flow_check）、读结果、提交。
+- 仓库内容与数据文件（源码、测试、docs、`docs/metrics/backlog.json` 等）交执行器改；调度不亲手改被审代码。
+- 工具自己写的 metrics（`docs/metrics/ledger.jsonl` / `rounds.json` / `kb_log.jsonl`）不算越权。
+
+### 28.2 Round 定义 + 执行器模型（A3）
+- **一次 fail = 一轮**：assert FAIL / PASS_WITH_SKIP 或复核判官 FLAG 都算；**同模型返工也算一轮**；上限 **2 轮**（超了熔断报主人）。
+- 执行器模型固定：**Round1 = `cross_session_spawn`（deepseek 执行器）**；**Round2 = codex GPT 6.1 Terra**；`claude -p` 只用于咨询，不进流水线、不当执行器。
+
+### 28.3 判官看什么（A4）
+- 审单：原话 + 任务单（+ backlog 的 OPEN 项）。
+- 复核：原话 + 任务单 + backlog(OPEN) + 完整 diff + assert log；**Round2 再加失败日志 + 一句纠偏**。
+- 判官不检索 KB；KB 命中不能当 FLAG 证据。
+
+### 28.4 确认入口（A6）
+- 只有主人明确说「确认」，调度才写 `01_confirm.txt`。
+- 入口：`sop.py confirm --workdir W --text "<主人确认原话>" --challenge <父单 sha 前 6 位>`（sha256）。
+- 改单 / relock 后父单 sha 改变 → 旧确认自动失效，必须重新确认。
+
+### 28.5 完成标准（A7）
+父单算完成必须同时满足：**集成 assert PASS + `flow_check --parent` PASS + 本单 claims 全 CLOSED（backlog）+ 复核判官 PASS**；缺一条都不算完成。
+
+### 28.6 isolate 使用时机（A8）
+- **用 isolate**：大改（预计 >200 行）/ 动门禁本身（assert / sop / plan_check / flow_check）/ 动判官脚本（judge / 模型配置）→ `isolate.py` 在副本里改，回执 patch。
+- **不用 isolate**：其余（≤200 行且不碰门禁/判官）→ 直接主仓，照常 assert / 复核。
+
+### 28.7 kb_lookup（A9）
+- 写父任务单 / 拆单前由调度做 `kb_lookup.py`，产出 `00_kb.md`（必须存在且非空）。
+- `sop preflight` 缺 `00_kb.md` → **FAIL**；`flow_check --parent` 缺 → **FAIL**（不再只警告）。
+- 执行器、判官不查库；KB 只是线索，采纳后写进任务单。
+
+### 28.8 backlog + metrics（A2/A5）
+- `docs/metrics/backlog.json`：`[{id,title,status}]`（F1..F10）；CLOSED 才是已解决，其余 OPEN。
+- 父单 toml 有 `claims` / `deferred` 时，`plan_check` 要求所有 OPEN 项 ⊆ claims ∪ deferred，否则 problem。
+- `assert.py` 白名单三张 metrics 表（从 changed 剔除，不计越权/行数/密钥扫描）；`sop.commit_ledger` 有脏就一起提交。

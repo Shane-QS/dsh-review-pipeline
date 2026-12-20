@@ -1,0 +1,52 @@
+[
+ {
+  "id": "F1",
+  "title": "审单 FLAG 了照样开工、提交（start/gate 不看 03_draft.json verdict）",
+  "status": "CLOSED"
+ },
+ {
+  "id": "F2",
+  "title": "commit 不检查 PASS，树哈希在 commit 之后才核对",
+  "status": "CLOSED"
+ },
+ {
+  "id": "F3",
+  "title": "JUDGE_ERROR 可能被当成 PASS（judge_json 吞退出码）",
+  "status": "CLOSED"
+ },
+ {
+  "id": "F4",
+  "title": "判官结论没有绑定它审的输入（无 _inputs 哈希/模型，flow_check 不交叉核对）",
+  "status": "CLOSED"
+ },
+ {
+  "id": "F5",
+  "title": "用户确认由调度官自己写（无 TTY/challenge/父单哈希绑定）",
+  "status": "CLOSED"
+ },
+ {
+  "id": "F6",
+  "title": "自托管时门禁会被被审代码改掉（门禁直接跑工作树脚本）",
+  "status": "OPEN"
+ },
+ {
+  "id": "F7",
+  "title": "熔断和 Round2 只写在文档里（sop 不调 round_guard/isolate/run_with_guard）",
+  "status": "OPEN"
+ },
+ {
+  "id": "F8",
+  "title": "已知漏洞 3a/3b：kb 检查太晚、父单改了 relock 后无人重审",
+  "status": "CLOSED"
+ },
+ {
+  "id": "F9",
+  "title": "集成判官看不到仓库外交付物也判 PASS",
+  "status": "CLOSED"
+ },
+ {
+  "id": "F10",
+  "title": "文档自相矛盾（README/规则里 golden、熔断轮数口径不一致）",
+  "status": "OPEN"
+ }
+]

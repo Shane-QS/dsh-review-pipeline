@@ -28,6 +28,8 @@
   - depends_on 指向存在的子单，无环（给出拓扑序）
   - 没有依赖关系的两个子单，allow 不得重叠
   - 每个 standard 子单：required_new_tests 非空，或有 no_new_tests_reason
+  - 父单 toml 有 claims/deferred 时：docs/metrics/backlog.json 的 OPEN 项
+    必须 ⊆ claims ∪ deferred（backlog 条目 [{"id","title","status"}]）
 
 输出：JSON（--out 或 stdout）
 """
@@ -40,6 +42,9 @@ import sys
 import tomllib
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent.parent
+BACKLOG = ROOT / "docs" / "metrics" / "backlog.json"
+
 
 def load_toml(path):
     txt = Path(path).read_text(encoding="utf-8")
@@ -51,6 +56,34 @@ def load_toml(path):
 
 def norm(s):
     return str(s).replace("\\", "/").lower()
+
+
+def as_list(v):
+    """toml 字段兼容：缺省/字符串/数组 → 字符串数组（去空）。"""
+    if v is None:
+        return []
+    if isinstance(v, str):
+        return [v.strip()] if v.strip() else []
+    if isinstance(v, (list, tuple)):
+        return [str(x).strip() for x in v if str(x).strip()]
+    return []
+
+
+def load_backlog(path):
+    """读 backlog.json → (OPEN id 列表, 错误信息)。"""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return None, f"backlog 读不到/不是合法 JSON: {e}"
+    if not isinstance(data, list):
+        return None, "backlog 必须是数组 [{id,title,status}]"
+    open_ids = []
+    for x in data:
+        if not isinstance(x, dict) or not str(x.get("id", "")).strip():
+            return None, f"backlog 条目缺 id: {x!r}"
+        if str(x.get("status", "")).strip().upper() == "OPEN":
+            open_ids.append(str(x["id"]).strip())
+    return open_ids, ""
 
 
 def _glob_suffix(p):
@@ -110,6 +143,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--parent", required=True)
     ap.add_argument("--children", nargs="+", required=True, help="子任务单文件 / 目录 / glob")
+    ap.add_argument("--backlog", default=str(BACKLOG), help="backlog.json（默认仓库 docs/metrics/backlog.json）")
     ap.add_argument("--out", default="")
     a = ap.parse_args(argv)
 
@@ -134,6 +168,19 @@ def main(argv=None):
         problems.append("父任务单没有 allow")
     if not (pd.get("required_new_tests") or []):
         warnings.append("父任务单没有 required_new_tests（集成测试）—— 集成验证无从证明")
+
+    # backlog：父单声明 claims/deferred 时，OPEN 项必须全部被认领或明确延后
+    backlog_open, backlog_unclaimed = [], []
+    if ("claims" in pd) or ("deferred" in pd):
+        open_ids, berr = load_backlog(a.backlog)
+        if berr:
+            problems.append(berr)
+        else:
+            allowed = set(as_list(pd.get("claims"))) | set(as_list(pd.get("deferred")))
+            backlog_open = list(open_ids)
+            backlog_unclaimed = [i for i in open_ids if i not in allowed]
+            if backlog_unclaimed:
+                problems.append("backlog OPEN 项未被 claims/deferred 覆盖: " + ", ".join(backlog_unclaimed))
 
     files = collect_children(a.children)
     parent_res = Path(a.parent).resolve()
@@ -242,6 +289,7 @@ def main(argv=None):
     res = {"ok": not problems, "parent": parent_id,
            "acceptance": [str(x.get("id")) for x in acc if isinstance(x, dict)],
            "children": kids, "order": order,
+           "backlog_open": backlog_open, "backlog_unclaimed": backlog_unclaimed,
            "problems": problems, "warnings": warnings}
 
     js = json.dumps(res, ensure_ascii=False, indent=1)

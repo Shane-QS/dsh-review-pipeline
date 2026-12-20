@@ -178,15 +178,23 @@ def is_pass(out):
     return any(ln.strip() == "[assert] VERDICT: PASS" for ln in out.splitlines())
 
 
+METRIC_FILES = ("docs/metrics/ledger.jsonl", "docs/metrics/rounds.json", "docs/metrics/kb_log.jsonl")
+
+
 def commit_ledger(repo, label):
-    """判官会写脏 ledger（tracked）→ 单独提交，否则下一个 assert --start 会拒（工作区不干净）。"""
+    """判官/round_guard/kb_lookup 会写脏 metrics（tracked）→ 一起单独提交（有脏就加）。"""
     if not repo:
         return 0
-    rc, out, _ = sh(["git", "-C", repo, "status", "--porcelain", "--", "docs/metrics/ledger.jsonl"])
-    if out.strip():
-        sh(["git", "-C", repo, "add", "--", "docs/metrics/ledger.jsonl"])
-        sh(["git", "-C", repo, "-c", "user.name=kit", "-c", "user.email=kit@local",
-            "commit", "-q", "-m", "ledger: %s" % label])
+    dirty = []
+    for rel in METRIC_FILES:
+        _rc, out, _ = sh(["git", "-C", repo, "status", "--porcelain", "--", rel])
+        if out.strip():
+            dirty.append(rel)
+    if not dirty:
+        return 0
+    sh(["git", "-C", repo, "add", "--"] + dirty)
+    sh(["git", "-C", repo, "-c", "user.name=kit", "-c", "user.email=kit@local",
+        "commit", "-q", "-m", "ledger: %s" % label])
     return 0
 
 

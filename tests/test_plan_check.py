@@ -54,13 +54,18 @@ def _write(tmp_path, name, text):
     return str(p)
 
 
-def _run(tmp_path, parent_text, children):
+def _run(tmp_path, parent_text, children, backlog=None):
     par = _write(tmp_path, "parent.md", parent_text)
     cd = tmp_path / "sub"; cd.mkdir(exist_ok=True)
     for i, c in enumerate(children):
         (cd / ("c%d.md" % i)).write_text(c, encoding="utf-8")
     out = tmp_path / "out.json"
-    rc = pc.main(["--parent", par, "--children", str(cd), "--out", str(out)])
+    args = ["--parent", par, "--children", str(cd), "--out", str(out)]
+    if backlog is not None:
+        bp = tmp_path / "backlog.json"
+        bp.write_text(json.dumps(backlog, ensure_ascii=False), encoding="utf-8")
+        args += ["--backlog", str(bp)]
+    rc = pc.main(args)
     return rc, json.loads(out.read_text(encoding="utf-8"))
 
 
@@ -151,3 +156,24 @@ def test_depends_on_scalar_empty(tmp_path):
     rc, res = _run(tmp_path, PARENT, [c1, C2])
     assert rc == 1
     assert any("不存在" in x for x in res["problems"])
+
+
+def test_backlog_open_requires_claim(tmp_path):
+    parent = PARENT.replace(
+        'required_new_tests = ["tests/test_calc.py::test_sub"]',
+        'required_new_tests = ["tests/test_calc.py::test_sub"]\nclaims = ["F1"]\ndeferred = ["F2"]')
+    backlog = [
+        {"id": "F1", "title": "claimed", "status": "CLOSED"},
+        {"id": "F2", "title": "deferred", "status": "OPEN"},
+        {"id": "F3", "title": "missed", "status": "OPEN"},
+        {"id": "F4", "title": "closed", "status": "CLOSED"},
+    ]
+    rc, res = _run(tmp_path, parent, [C1, C2], backlog=backlog)
+    assert rc == 1
+    assert res["backlog_unclaimed"] == ["F3"]
+    assert any("F3" in x and "claims" in x for x in res["problems"])
+
+    backlog[2]["status"] = "CLOSED"
+    rc, res = _run(tmp_path, parent, [C1, C2], backlog=backlog)
+    assert rc == 0 and res["ok"] is True
+    assert res["backlog_unclaimed"] == []
