@@ -7,3 +7,4 @@
 {"time": "2026-12-21 05:30", "queries": ["调度官 SOP", "状态机"], "fts_ok": 1, "grep_hits": 1}
 {"time": "2026-12-21 05:33", "queries": ["调度官 SOP", "硬闸"], "fts_ok": 0, "grep_hits": 1}
 {"time": "2026-12-21 05:49", "queries": ["调度官 SOP", "硬闸"], "fts_ok": 0, "grep_hits": 1}
+{"time": "2026-12-21 06:08", "queries": ["调度官 SOP", "Round2"], "fts_ok": 0, "grep_hits": 3}
