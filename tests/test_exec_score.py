@@ -35,3 +35,14 @@ def test_monthly_review_section(tmp_path):
     txt = "\n".join(mr.exec_section(path=p))
     assert "执行层打分" in txt
     assert "换强模型" in txt and "golden" in txt
+
+def test_month_filter(tmp_path, capsys):
+    p = tmp_path / "e.jsonl"
+    es.add("m6", "old", severity=3, month="2020-01", path=p)
+    es.add("m6", "new", severity=1, path=p)
+    rc = es.main(["--report", "--path", str(p)])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "| m6 | 1 |" in out
+    rc = es.main(["--check", "--path", str(p)])
+    assert rc == 0

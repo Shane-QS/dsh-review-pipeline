@@ -102,7 +102,7 @@ def main(argv=None):
     ap.add_argument("--limit", type=int, default=MONTH_ERROR_LIMIT)
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
-    month = a.month or None
+    month = a.month or dt.date.today().strftime("%Y-%m")
 
     if a.add:
         if not a.model or not a.note:

@@ -52,6 +52,7 @@ def exec_section(month=None, path=None):
     """月度报告里的「执行层打分」节（不联网）；低分给换强模型结论。"""
     import exec_score
     p = path or exec_score.LOG
+    month = month or dt.date.today().strftime("%Y-%m")
     lines = ["## 执行层打分", ""]
     lines += exec_score.report_lines(month, path=p)
     sc = exec_score.scores(month, p)
