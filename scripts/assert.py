@@ -117,13 +117,25 @@ def ignored_files(repo):
     return sorted(set(res))
 
 
+def _ignored_volatile(p):
+    """跑测试/工具自己会变的缓存和日志：不算越权。"""
+    if p.endswith(".pyc") or p.startswith("_probe/"):
+        return True
+    for d in (".pytest_cache/", ".ruff_cache/", ".mypy_cache/", ".tox/"):
+        if p.startswith(d) or ("/" + d) in ("/" + p):
+            return True
+    return False
+
+
 def ignored_snapshot(repo):
     """被 .gitignore 忽略的文件快照 {path: (size, mtime_ns)}，用于基线对比。"""
     rc, out, _ = cmd(["git", "-C", str(repo), "ls-files", "--others", "--ignored", "--exclude-standard", "-z"])
     res = {}
     for p in (out or "").split("\0"):
         p = p.replace("\\", "/")
-        if not p:
+        if not p or _ignored_volatile(p):
+            continue
+        if any(p.startswith(b) or ("/" + b) in ("/" + p) for b in _BIG_IGNORED):
             continue
         try:
             stt = (Path(repo) / p).stat()
@@ -135,7 +147,8 @@ def ignored_snapshot(repo):
 
 def state_file(repo, tid):
     """state 存在 Kit 目录（repo 外）—— 执行器删不到；不再放 .git 里"""
-    return ROOT / "_probe" / "assert_state" / Path(repo).name / (tid + ".json")
+    h = hashlib.sha1(str(Path(repo).resolve()).encode("utf-8")).hexdigest()[:8]
+    return ROOT / "_probe" / "assert_state" / (Path(repo).name + "-" + h) / (tid + ".json")
 
 
 def state_load(repo, tid):
@@ -447,7 +460,7 @@ def main(argv=None):
         col = collect_tests(repo)
         rc3, o3, e3 = cmd([PY, "-m", "pytest", "-q", "--tb=no"], cwd=str(repo), timeout=300)
         cnt = parse_pytest_counts((o3 or "") + (e3 or ""))
-        st = {"task": tid, "head": head.strip(), "tag": tag,
+        st = {"task": tid, "repo": str(repo), "head": head.strip(), "tag": tag,
               "collected": col or [], "has_pytest": col is not None,
               "task_sha": hashlib.sha256(Path(a.task).read_bytes()).hexdigest(),
               "ignored": ignored_snapshot(repo),
@@ -471,6 +484,8 @@ def main(argv=None):
     st = state_load(repo, tid)
     if not st:
         print("[assert] 没有 state（先 --start）→ FAIL（不再回退 tag）"); return 1
+    if st.get("repo") and st["repo"] != str(repo):
+        print("[assert] state 属于别的仓库:", st["repo"], "→ 拒绝"); return 1
     base = st["head"]
     rc, _, _ = git(repo, "rev-parse", "--verify", base)
     if rc != 0:
@@ -501,8 +516,8 @@ def main(argv=None):
         viol = sorted(f for f in all_changed if not allow_match(f, allow))
         res["checks"]["out_of_scope"] = {"ok": not viol, "allow": allow, "violating": viol}
     _cur_ign = ignored_snapshot(repo)
-    _base_ign = (st or {}).get("ignored") or {}
-    if st:
+    _base_ign = (st or {}).get("ignored")
+    if st and isinstance(_base_ign, dict):
         _ign_changed = sorted(p for p, v in _cur_ign.items() if _base_ign.get(p) != v)
     else:
         _ign_changed = []

@@ -68,6 +68,18 @@ def is_pass(out):
     return any(ln.strip() == "[assert] VERDICT: PASS" for ln in out.splitlines())
 
 
+def commit_ledger(repo, label):
+    """判官会写脏 ledger（tracked）→ 单独提交，否则下一个 assert --start 会拒（工作区不干净）。"""
+    if not repo:
+        return 0
+    rc, out, _ = sh(["git", "-C", repo, "status", "--porcelain", "--", "docs/metrics/ledger.jsonl"])
+    if out.strip():
+        sh(["git", "-C", repo, "add", "--", "docs/metrics/ledger.jsonl"])
+        sh(["git", "-C", repo, "-c", "user.name=kit", "-c", "user.email=kit@local",
+            "commit", "-q", "-m", "ledger: %s" % label])
+    return 0
+
+
 def child_glob(W):
     return str(Path(W) / "subtasks" / "*" / "02_task.md")
 
@@ -125,6 +137,7 @@ def cmd_plan(a):
     rc2, o2 = judge_json(["--stage", "plan", "--task", str(W / "01_parent.md"),
                           "--children", child_glob(W)], W / "03_plan_review.json")
     print("[sop] parent draft:", (o1 or {}).get("verdict"), " plan:", (o2 or {}).get("verdict"))
+    commit_ledger(getattr(a, "repo", ""), "plan")
     return 0 if (o1 or {}).get("verdict") == "PASS" and (o2 or {}).get("verdict") == "PASS" else 1
 
 
@@ -135,6 +148,7 @@ def cmd_child_draft(a):
     rc, obj = judge_json(["--stage", "draft", "--task", str(D / "02_task.md"),
                           "--orig", str(D / "01_orig.txt")], D / "03_draft.json")
     print("[sop] child draft:", a.child, (obj or {}).get("verdict"))
+    commit_ledger(getattr(a, "repo", ""), a.child)
     return 0 if (obj or {}).get("verdict") == "PASS" else 1
 
 
@@ -197,11 +211,7 @@ def cmd_commit(a):
                            "--expect", h.group(1), "--head"])
         if rc != 0:
             print("[sop] tree_hash 不一致:", (out or err)[:200]); return 1
-    rc, out, _ = sh(["git", "-C", repo, "status", "--porcelain", "--", "docs/metrics/ledger.jsonl"])
-    if out.strip():
-        sh(["git", "-C", repo, "add", "--", "docs/metrics/ledger.jsonl"])
-        sh(["git", "-C", repo, "-c", "user.name=kit", "-c", "user.email=kit@local",
-            "commit", "-q", "-m", "ledger: %s" % tid])
+    commit_ledger(repo, tid)
     print("[sop] committed:", tid, "| tree OK" if h else "")
     return 0
 
@@ -248,6 +258,7 @@ def cmd_integrate(a):
         return 3
     rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "flow_check.py"), "--tid", parent,
                        "--parent", "--dir", str(W), "--repo", repo])
+    commit_ledger(repo, "integration")
     print(out or err)
     return rc
 
@@ -272,8 +283,8 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("preflight"); p.add_argument("--repo", required=True); p.add_argument("--workdir", required=True)
-    p = sub.add_parser("plan"); p.add_argument("--workdir", required=True)
-    p = sub.add_parser("child-draft"); p.add_argument("--workdir", required=True); p.add_argument("--child", required=True)
+    p = sub.add_parser("plan"); p.add_argument("--workdir", required=True); p.add_argument("--repo", default="")
+    p = sub.add_parser("child-draft"); p.add_argument("--workdir", required=True); p.add_argument("--child", required=True); p.add_argument("--repo", default="")
     p = sub.add_parser("start"); p.add_argument("--repo", required=True); p.add_argument("--child-dir", required=True)
     p = sub.add_parser("gate"); p.add_argument("--repo", required=True); p.add_argument("--child-dir", required=True)
     p = sub.add_parser("commit"); p.add_argument("--repo", required=True); p.add_argument("--child-dir", required=True); p.add_argument("--message", default="")
