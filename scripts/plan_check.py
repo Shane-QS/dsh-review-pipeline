@@ -148,12 +148,15 @@ def main(argv=None):
             problems.append("子单 id 重复: %s" % cid)
             continue
         by_id[cid] = d
+        tr = str(d.get("track", "standard")).lower()
+        if tr not in ("fast", "standard"):
+            problems.append("%s 的 track=%r 非法（只许 fast|standard）" % (cid, tr))
         kids.append({"file": f, "id": cid, "parent": d.get("parent"),
                      "covers": list(d.get("covers") or []),
                      "depends_on": list(d.get("depends_on") or []),
                      "allow": list(d.get("allow") or []),
                      "required_new_tests": list(d.get("required_new_tests") or []),
-                     "track": d.get("track", "standard"),
+                     "track": tr,
                      "no_new_tests_reason": d.get("no_new_tests_reason", "")})
 
     covered = set()

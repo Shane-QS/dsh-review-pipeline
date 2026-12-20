@@ -26,6 +26,7 @@ v1.5 大任务（父任务）用法：
 """
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -52,6 +53,18 @@ def _assert_pass(t):
     return any(line.strip() == "[assert] VERDICT: PASS" for line in t.splitlines())
 
 
+def _stage_ok(p, stage):
+    try:
+        return json.loads(_read(p)).get("_stage") == stage
+    except Exception:
+        return False
+
+
+def _tree_hash(t):
+    m = re.search(r"\[assert\] TREE_HASH:\s*([0-9a-f]{40})", t)
+    return m.group(1) if m else None
+
+
 def check_single(d, fast=False):
     """查一个v1单件目录；返回 (ok_list, missing)。"""
     missing, ok_list = [], []
@@ -71,7 +84,7 @@ def check_single(d, fast=False):
         p = need("01_orig.txt", "主人原话")
         if p:
             ok_list.append("01_orig.txt")
-        for fn in ("03_draft.json", "05_review.json"):
+        for fn, stg in (("03_draft.json", "draft"), ("05_review.json", "review")):
             p = need(fn, "判官输出")
             if not p:
                 continue
@@ -83,6 +96,8 @@ def check_single(d, fast=False):
                 continue
             if obj.get("verdict") != "PASS":
                 missing.append("%s 的 verdict=%s（不是 PASS）" % (fn, obj.get("verdict")))
+            elif obj.get("_stage") != stg:
+                missing.append("%s 的 _stage=%r（应为 %s）" % (fn, obj.get("_stage"), stg))
             else:
                 ok_list.append(fn)
 
@@ -93,6 +108,8 @@ def check_single(d, fast=False):
             ok_list.append("04_assert.log")
         else:
             missing.append("04_assert.log 里没有 '[assert] VERDICT: PASS'")
+        if not _tree_hash(t):
+            missing.append("04_assert.log 缺 TREE_HASH")
     return ok_list, missing
 
 
@@ -125,7 +142,10 @@ def check_parent(d):
     p = need("03_plan_review.json", "拆单审查")
     if p:
         if _verdict_pass(p):
-            ok_list.append("03_plan_review.json")
+            if not _stage_ok(p, "plan"):
+                missing.append("03_plan_review.json 缺 _stage=plan")
+            else:
+                ok_list.append("03_plan_review.json")
         else:
             missing.append("03_plan_review.json 的 verdict 不是 PASS")
 
@@ -147,13 +167,19 @@ def check_parent(d):
         if not p:
             continue
         if kind == "assert":
-            if _assert_pass(_read(p)):
+            _t = _read(p)
+            if _assert_pass(_t):
                 ok_list.append("integration/" + rel)
             else:
                 missing.append("integration/04_assert.log 里没有 '[assert] VERDICT: PASS'")
+            if not _tree_hash(_t):
+                missing.append("integration/04_assert.log 缺 TREE_HASH")
         else:
             if _verdict_pass(p):
-                ok_list.append("integration/" + rel)
+                if not _stage_ok(p, "integration"):
+                    missing.append("integration/05_review.json 缺 _stage=integration")
+                else:
+                    ok_list.append("integration/" + rel)
             else:
                 missing.append("integration/05_review.json 的 verdict 不是 PASS")
     return ok_list, missing
@@ -166,12 +192,21 @@ def main(argv=None):
     ap.add_argument("--fast", action="store_true")
     ap.add_argument("--parent", action="store_true", help="大任务（父任务）工件检查")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--repo", default="", help="父任务：用 git 核对 TREE_HASH == HEAD^{tree}")
     a = ap.parse_args(argv)
 
     d = Path(a.dir) if a.dir else (WORKROOT / a.tid)
     warnings = []
     if a.parent:
         ok_list, missing = check_parent(d)
+        if a.repo:
+            import subprocess
+            th = _tree_hash(_read(d / "integration" / "04_assert.log"))
+            r = subprocess.run(["git", "-C", a.repo, "rev-parse", "HEAD^{tree}"],
+                               capture_output=True, text=True)
+            head_tree = (r.stdout or "").strip()
+            if th and (r.returncode != 0 or head_tree != th):
+                missing.append("TREE_HASH != HEAD^{tree}（审的与提交的不是同一棵树）")
         if not (d / "00_kb.md").exists():
             warnings.append("缺 00_kb.md（查库留痕；没查库？）")
     else:

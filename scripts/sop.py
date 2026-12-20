@@ -247,7 +247,7 @@ def cmd_integrate(a):
     if (obj or {}).get("verdict") != "PASS":
         return 3
     rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "flow_check.py"), "--tid", parent,
-                       "--parent", "--dir", str(W)])
+                       "--parent", "--dir", str(W), "--repo", repo])
     print(out or err)
     return rc
 

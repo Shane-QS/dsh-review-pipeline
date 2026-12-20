@@ -8,17 +8,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import flow_check as fc
 
 
-def _pass_json(p):
-    p.write_text(json.dumps({"verdict": "PASS"}), encoding="utf-8")
+PASS_LOG = "[assert] TREE_HASH: %s\n[assert] VERDICT: PASS\n" % ("a" * 40)
+
+
+def _pass_json(p, stage=None):
+    d = {"verdict": "PASS"}
+    if stage:
+        d["_stage"] = stage
+    p.write_text(json.dumps(d), encoding="utf-8")
 
 
 def _mk_child(d):
     d.mkdir(parents=True, exist_ok=True)
     (d / "01_orig.txt").write_text("orig", encoding="utf-8")
     (d / "02_task.md").write_text("task", encoding="utf-8")
-    _pass_json(d / "03_draft.json")
-    (d / "04_assert.log").write_text("[assert] VERDICT: PASS\n", encoding="utf-8")
-    _pass_json(d / "05_review.json")
+    _pass_json(d / "03_draft.json", "draft")
+    (d / "04_assert.log").write_text(PASS_LOG, encoding="utf-8")
+    _pass_json(d / "05_review.json", "review")
 
 
 def test_single_ok(tmp_path):
@@ -44,11 +50,11 @@ def test_parent_ok(tmp_path):
     (tmp_path / "00_orig.txt").write_text("orig", encoding="utf-8")
     (tmp_path / "01_parent.md").write_text("parent", encoding="utf-8")
     (tmp_path / "03_split.json").write_text(json.dumps({"ok": True}), encoding="utf-8")
-    _pass_json(tmp_path / "03_plan_review.json")
+    _pass_json(tmp_path / "03_plan_review.json", "plan")
     _mk_child(tmp_path / "subtasks" / "S01")
     (tmp_path / "integration").mkdir()
-    (tmp_path / "integration" / "04_assert.log").write_text("[assert] VERDICT: PASS\n", encoding="utf-8")
-    _pass_json(tmp_path / "integration" / "05_review.json")
+    (tmp_path / "integration" / "04_assert.log").write_text(PASS_LOG, encoding="utf-8")
+    _pass_json(tmp_path / "integration" / "05_review.json", "integration")
     ok, missing = fc.check_parent(tmp_path)
     assert not missing
 

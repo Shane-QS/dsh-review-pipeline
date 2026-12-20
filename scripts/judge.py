@@ -213,6 +213,14 @@ def prompt_sha():
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
+def _rd(p, label):
+    try:
+        return Path(p).read_text(encoding="utf-8")
+    except OSError as e:
+        print("[judge] JUDGE_ERROR: 读不了 %s: %s" % (label, e))
+        raise SystemExit(4)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--stage", choices=["draft", "review", "plan", "integration"], required=True)
@@ -229,12 +237,12 @@ def main(argv=None):
     ap.add_argument("--max-chars", type=int, default=60000, help="diff 超过这个字符数就 JUDGE_ERROR（请分批）")
     a = ap.parse_args(argv)
 
-    task = Path(a.task).read_text(encoding="utf-8")
+    task = _rd(a.task, "--task")
     if a.stage == "draft":
         if not a.orig:
             print("[judge] JUDGE_ERROR: 审单必须给 --orig（主人原话文件）——不能拿任务单当原话")
             return 4
-        orig = Path(a.orig).read_text(encoding="utf-8")
+        orig = _rd(a.orig, "--orig")
         sysmsg = SYS_DRAFT
         m1 = "ORIG-" + uuid.uuid4().hex[:12]
         m2 = "TASK-" + uuid.uuid4().hex[:12]
@@ -242,7 +250,7 @@ def main(argv=None):
         user = ("【主人原话】" + NL0 + "<<<" + m1 + ">>>" + NL0 + orig + NL0 + "<<<END-" + m1 + ">>>" + NL0 + NL0
                 + "【任务单】" + NL0 + "<<<" + m2 + ">>>" + NL0 + task + NL0 + "<<<END-" + m2 + ">>>")
         if a.rules:
-            rules = Path(a.rules).read_text(encoding="utf-8")
+            rules = _rd(a.rules, "--rules")
             m3 = "RULES-" + uuid.uuid4().hex[:12]
             user += (NL0 + NL0 + "【硬规则清单】" + NL0 + "<<<" + m3 + ">>>" + NL0
                      + rules + NL0 + "<<<END-" + m3 + ">>>")
@@ -271,14 +279,14 @@ def main(argv=None):
         for f in files:
             cid = "CHILD-" + uuid.uuid4().hex[:12]
             parts += ["", "【子任务单 " + Path(f).name + "】", "<<<" + cid + ">>>",
-                      Path(f).read_text(encoding="utf-8"), "<<<END-" + cid + ">>>"]
+                      _rd(f, "child"), "<<<END-" + cid + ">>>"]
         user = NL.join(parts)
     elif a.stage == "integration":
         sysmsg = SYS_INTEGRATION
         if not a.diff or not a.assert_log:
             print("[judge:integration] JUDGE_ERROR: 集成复核必须给 --diff 和 --assert-log"); return 4
-        diff = Path(a.diff).read_text(encoding="utf-8")
-        log = Path(a.assert_log).read_text(encoding="utf-8")
+        diff = _rd(a.diff, "--diff")
+        log = _rd(a.assert_log, "--assert-log")
         if not diff.strip():
             print("[judge:integration] JUDGE_ERROR: diff 为空"); return 4
         if len(diff) > a.max_chars:
@@ -287,11 +295,12 @@ def main(argv=None):
         NL = chr(10)
         cd = "IDIFF-" + uuid.uuid4().hex[:12]
         cl = "ILOG-" + uuid.uuid4().hex[:12]
-        user = ("【父任务单】" + NL + task + NL + NL
+        mt = "ITASK-" + uuid.uuid4().hex[:12]
+        user = ("【父任务单】" + NL + "<<<" + mt + ">>>" + NL + task + NL + "<<<END-" + mt + ">>>" + NL + NL
                 + "【合并 diff】" + NL + "<<<" + cd + ">>>" + NL + diff + NL + "<<<END-" + cd + ">>>" + NL + NL
                 + "【集成 assert 报告】" + NL + "<<<" + cl + ">>>" + NL + log + NL + "<<<END-" + cl + ">>>")
         if a.context:
-            ctx = Path(a.context).read_text(encoding="utf-8")
+            ctx = _rd(a.context, "--context")
             cc = "ICTX-" + uuid.uuid4().hex[:12]
             user += (NL + NL + "【覆盖表 / 交接摘要】" + NL + "<<<" + cc + ">>>" + NL + ctx + NL + "<<<END-" + cc + ">>>")
     else:
@@ -309,7 +318,8 @@ def main(argv=None):
         marker = "DIFF-" + uuid.uuid4().hex[:12]
         marker2 = "LOG-" + uuid.uuid4().hex[:12]
         NL = chr(10)
-        user = ("【定稿任务单】" + NL + task + NL + NL + "【git diff】" + NL + "<<<" + marker + ">>>" + NL + diff + NL + "<<<END-" + marker + ">>>" + NL + NL + "【assert 报告】" + NL + "<<<" + marker2 + ">>>" + NL + log + NL + "<<<END-" + marker2 + ">>>")
+        mt = "TASK-" + uuid.uuid4().hex[:12]
+        user = ("【定稿任务单】" + NL + "<<<" + mt + ">>>" + NL + task + NL + "<<<END-" + mt + ">>>" + NL + NL + "【git diff】" + NL + "<<<" + marker + ">>>" + NL + diff + NL + "<<<END-" + marker + ">>>" + NL + NL + "【assert 报告】" + NL + "<<<" + marker2 + ">>>" + NL + log + NL + "<<<END-" + marker2 + ">>>")
         if a.context:
             ctx = Path(a.context).read_text(encoding="utf-8")
             mc = "CTX-" + uuid.uuid4().hex[:12]
@@ -343,12 +353,22 @@ def main(argv=None):
     u = d.get("usage", {})
     print("[judge:%s] stop=%s out=%s cost=$%s" % (a.stage, d.get("stop_reason"), u.get("output_tokens"), u.get("cost")))
 
+    def _lg(verdict=None, code=None):
+        try:
+            import ledger
+            ledger.log(kind="judge", stage=a.stage, model=a.model, task=_task_id(task, Path(a.task).name),
+                       in_tokens=u.get("input_tokens"), out_tokens=u.get("output_tokens"),
+                       cost=u.get("cost"), verdict=verdict, code=code)
+        except Exception as e:
+            print("[ledger] warn:", e)
+
     try:
         obj = json.loads(strip_fence(txt))
     except Exception:
         p = raw_dump(txt)
         print("[judge:%s] JUDGE_ERROR: 解析失败 → 原始输出 %s" % (a.stage, p))
         print(txt[:500])
+        _lg("JUDGE_ERROR", None)
         return 4
 
     err = validate(obj, a.stage)
@@ -356,16 +376,12 @@ def main(argv=None):
         p = raw_dump(txt)
         print("[judge:%s] JUDGE_ERROR: 非法返回 (%s) → 原始输出 %s" % (a.stage, err, p))
         print(txt[:500])
+        _lg("JUDGE_ERROR", None)
         return 4
 
+    obj["_stage"] = a.stage
     print(json.dumps(obj, ensure_ascii=False))
-    try:
-        import ledger
-        ledger.log(kind="judge", stage=a.stage, model=a.model, task=_task_id(task, Path(a.task).name),
-                   in_tokens=u.get("input_tokens"), out_tokens=u.get("output_tokens"),
-                   cost=u.get("cost"), verdict=obj.get("verdict"), code=obj.get("code"))
-    except Exception as e:
-        print("[ledger] warn:", e)
+    _lg(obj.get("verdict"), obj.get("code"))
     return 3 if obj.get("verdict") == "FLAG" else 0
 
 

@@ -55,8 +55,14 @@ def main(argv=None):
     parts += [""]
 
     rc, names_out, _ = sh(repo, "diff", "--name-only", a.base)
+    rc, unt_out, _ = sh(repo, "ls-files", "--others", "--exclude-standard")
+    unt = [x.strip() for x in unt_out.splitlines() if x.strip()]
     tfiles = [x.strip() for x in names_out.splitlines()
               if x.strip() and ("test" in x.lower() or x.endswith("_test.py"))]
+    tfiles += [u for u in unt if ("test" in u.lower() or u.endswith("_test.py")) and u not in tfiles]
+    if unt:
+        parts += ["## 未跟踪的新文件（untracked）", "```",
+                  "\n".join(unt[:50]), "```", ""]
     if tfiles:
         parts += ["## 新增/改动的测试文件全文", ""]
         for f in tfiles[:5]:

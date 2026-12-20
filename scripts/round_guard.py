@@ -72,6 +72,9 @@ def main(argv=None):
 
     d = load()
     if a.begin:
+        if a.task in d and not a.force:
+            print("[guard] %s 已有记录（rounds=%s）—— 不许 --begin 重置；要重来加 --force" % (a.task, d[a.task].get("rounds")))
+            return 1
         d[a.task] = {"rounds": 0, "start_usage": usage,
                      "ts": dt.datetime.now().isoformat(timespec="seconds")}
         save(d); print("[guard] begin %s  start_usage=$%.4f" % (a.task, usage)); return 0

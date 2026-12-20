@@ -44,6 +44,7 @@ def main(argv=None):
     a = sub.add_parser("apply")
     a.add_argument("--repo", required=True)
     a.add_argument("--patch", required=True)
+    a.add_argument("--expect-base", default="")
 
     x = ap.parse_args(argv)
     if x.cmd == "new":
@@ -85,12 +86,20 @@ def main(argv=None):
         if rc != 0:
             print("[isolate] diff 失败:", (err or "")[:300]); return 1
         outp = Path(x.out) if x.out else (src.parent / "executor.patch")
-        outp.write_text(out, encoding="utf-8")
+        outp.write_bytes(out.encode("utf-8"))
         print("[isolate] patch ->", outp, len(out), "chars")
         return 0
 
     if x.cmd == "apply":
-        rc, o, e = sh(["git", "-C", str(Path(x.repo).resolve()), "apply", "--whitespace=nowarn", x.patch])
+        repo = Path(x.repo).resolve()
+        rc, st_out, _ = sh(["git", "-C", str(repo), "status", "--porcelain"])
+        if rc != 0 or st_out.strip():
+            print("[isolate] 主仓工作区不干净（或被锁），拒绝 apply:", st_out.strip()[:200]); return 1
+        if x.expect_base:
+            rc, head_out, _ = sh(["git", "-C", str(repo), "rev-parse", "HEAD"])
+            if rc != 0 or not head_out.strip().startswith(x.expect_base):
+                print("[isolate] HEAD 不是期望的基线:", x.expect_base); return 1
+        rc, o, e = sh(["git", "-C", str(repo), "apply", "--whitespace=nowarn", x.patch])
         if rc != 0:
             print("[isolate] apply 失败:", (e or "")[:300]); return 1
         print("[isolate] applied ->", x.repo)

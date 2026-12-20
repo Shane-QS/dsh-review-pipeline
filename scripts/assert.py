@@ -76,7 +76,9 @@ def load_task(task_path):
     d.setdefault("required_new_tests", [])
     d.setdefault("max_lines", 1000)
     d.setdefault("difficulty", "normal")
-    d.setdefault("track", "standard")
+    d["track"] = str(d.get("track", "standard")).lower()
+    if d["track"] not in ("fast", "standard"):
+        raise SystemExit("任务单 toml: track 只能是 fast|standard，拿到 %r" % (d["track"],))
     if not isinstance(d.get("allow"), list) or any(not isinstance(x, str) for x in d["allow"]):
         raise SystemExit("任务单 toml: allow 必须是字符串数组")
     if not isinstance(d.get("required_new_tests"), list):
@@ -113,6 +115,22 @@ def ignored_files(repo):
             continue
         res.append(p)
     return sorted(set(res))
+
+
+def ignored_snapshot(repo):
+    """被 .gitignore 忽略的文件快照 {path: (size, mtime_ns)}，用于基线对比。"""
+    rc, out, _ = cmd(["git", "-C", str(repo), "ls-files", "--others", "--ignored", "--exclude-standard", "-z"])
+    res = {}
+    for p in (out or "").split("\0"):
+        p = p.replace("\\", "/")
+        if not p:
+            continue
+        try:
+            stt = (Path(repo) / p).stat()
+            res[p] = (stt.st_size, stt.st_mtime_ns)
+        except OSError:
+            res[p] = None
+    return res
 
 
 def state_file(repo, tid):
@@ -432,6 +450,7 @@ def main(argv=None):
         st = {"task": tid, "head": head.strip(), "tag": tag,
               "collected": col or [], "has_pytest": col is not None,
               "task_sha": hashlib.sha256(Path(a.task).read_bytes()).hexdigest(),
+              "ignored": ignored_snapshot(repo),
               "pytest_counts": cnt,
               "ruff_sig": sorted(ruff_sig(rr, repo) or []) if (rr := (shutil.which("ruff") or shutil.which("ruff.exe"))) else None}
         rc, _, err = git(repo, "tag", tag)
@@ -481,10 +500,16 @@ def main(argv=None):
     else:
         viol = sorted(f for f in all_changed if not allow_match(f, allow))
         res["checks"]["out_of_scope"] = {"ok": not viol, "allow": allow, "violating": viol}
-    _ign = ignored_files(repo)
-    _ign_v = [f for f in _ign if allow and not allow_match(f, allow)] if allow else _ign
-    if _ign_v:
-        res["checks"]["ignored_files"] = {"ok": True, "warn": _ign_v[:20], "detail": "被 .gitignore 忽略的文件有改动（不在 git status 里）—— 只是告警"}
+    _cur_ign = ignored_snapshot(repo)
+    _base_ign = (st or {}).get("ignored") or {}
+    if st:
+        _ign_changed = sorted(p for p, v in _cur_ign.items() if _base_ign.get(p) != v)
+    else:
+        _ign_changed = []
+    if _ign_changed:
+        _ign_v = [f for f in _ign_changed if not (allow and allow_match(f, allow))]
+        res["checks"]["ignored_files"] = {"ok": not _ign_v, "changed": _ign_changed[:20],
+                                          "violating": _ign_v[:20]}
 
     # 2) 行数
     vl = []
@@ -673,6 +698,8 @@ def main(argv=None):
     except Exception as e:
         res["tree"] = None
         lines.append("[assert] TREE_HASH: ERROR %s" % str(e)[:120])
+    if not res.get("tree"):
+        res["verdict"] = "FAIL"
     lines.append("[assert] VERDICT: %s" % res["verdict"])
 
     if a.json:
