@@ -141,6 +141,72 @@ def test_commit_tree_hash_before_commit(tmp_path):
     assert not sop.tree_matches(str(r), log)
 
 
+def test_commit_prepare_apply(tmp_path):
+    """prepare 只写运行目录提交清单（不写仓库）；apply 只 git add/commit（不写运行目录）；默认 = 两步都做。"""
+    import subprocess
+
+    import tree_hash
+    r = tmp_path / "r"; r.mkdir()
+
+    def g(*a):
+        return subprocess.run(["git", "-C", str(r)] + list(a), check=True, capture_output=True,
+                              text=True).stdout
+
+    g("init", "-q"); g("config", "user.email", "t@e"); g("config", "user.name", "t")
+    (r / "a.py").write_text("x = 1\n", encoding="utf-8")
+    g("add", "-A"); g("commit", "-q", "-m", "init")
+    g("tag", "dsh/C-1-before")
+    base = g("rev-parse", "HEAD").strip()
+
+    W, D = _gate_fixture(tmp_path)
+    (D / "05_review.json").write_text(json.dumps({"verdict": "PASS"}), encoding="utf-8")
+    sop.state_add(W, "gate", "C-1", sop.file_sha(D / "02_task.md"))
+    (r / "a.py").write_text("x = 2\n", encoding="utf-8")
+    h1 = tree_hash.worktree_tree(r)
+    (D / "04_assert.log").write_text(
+        f"[assert] TREE_HASH: {h1}\n[assert] VERDICT: PASS\nchanged : a.py\n", encoding="utf-8")
+
+    # apply 缺清单 → 拒绝
+    assert sop.main(["commit", "--apply", "--repo", str(r), "--child-dir", str(D)]) == 1
+
+    # prepare：写运行目录的提交清单，仓库不动（仍停在 base、a.py 未 add/commit）
+    assert sop.main(["commit", "--prepare", "--repo", str(r), "--child-dir", str(D),
+                     "--message", "msg-1"]) == 0
+    man = json.loads((D / "06_commit.json").read_text(encoding="utf-8"))
+    assert man["tid"] == "C-1" and man["files"] == ["a.py"]
+    assert man["tree_hash"] == h1 and man["message"] == "msg-1"
+    assert g("rev-parse", "HEAD").strip() == base
+    assert "a.py" in g("status", "--porcelain")
+    assert not sop.state_has(W, "commit", "C-1", sop.file_sha(D / "02_task.md"))
+
+    def snapshot():
+        out = {}
+        for root in (D, W / ".sop"):
+            for p in sorted(root.rglob("*")):
+                if p.is_file():
+                    out[str(p.relative_to(tmp_path))] = p.read_bytes()
+        return out
+
+    # apply：只 git add/commit，运行目录一个字节都不动
+    before = snapshot()
+    assert sop.main(["commit", "--apply", "--repo", str(r), "--child-dir", str(D)]) == 0
+    assert snapshot() == before
+    assert g("rev-parse", "HEAD^{tree}").strip() == h1
+    assert g("log", "-1", "--format=%s").strip() == "msg-1"
+    assert not sop.state_has(W, "commit", "C-1", sop.file_sha(D / "02_task.md"))
+
+    # 默认行为兼容旧 commit：prepare + apply + state 记 commit
+    (r / "a.py").write_text("x = 3\n", encoding="utf-8")
+    h2 = tree_hash.worktree_tree(r)
+    (D / "04_assert.log").write_text(
+        f"[assert] TREE_HASH: {h2}\n[assert] VERDICT: PASS\nchanged : a.py\n", encoding="utf-8")
+    assert sop.main(["commit", "--repo", str(r), "--child-dir", str(D)]) == 0
+    assert g("rev-parse", "HEAD^{tree}").strip() == h2
+    assert g("log", "-1", "--format=%s").strip() == "C-1"
+    assert json.loads((D / "06_commit.json").read_text(encoding="utf-8"))["message"] == "C-1"
+    assert sop.state_has(W, "commit", "C-1", sop.file_sha(D / "02_task.md"))
+
+
 def test_confirm_binds_parent_sha(tmp_path):
     import hashlib
     (tmp_path / "01_parent.md").write_text("p1", encoding="utf-8")

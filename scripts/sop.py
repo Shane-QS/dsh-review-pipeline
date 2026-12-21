@@ -9,6 +9,8 @@
   python scripts/sop.py start      --repo R --child-dir D
   python scripts/sop.py gate       --repo R --child-dir D
   python scripts/sop.py commit     --repo R --child-dir D [--message M]
+  python scripts/sop.py commit --prepare --repo R --child-dir D [--message M]
+  python scripts/sop.py commit --apply   --repo R --child-dir D
   python scripts/sop.py integrate  --repo R --workdir W
   python scripts/sop.py status     --workdir W
 
@@ -181,12 +183,18 @@ def begin_round(tid):
     return rc
 
 
+def tree_hash_matches(repo, expect):
+    if not expect:
+        return False
+    rc, _, _ = sh([PY, "-X", "utf8", str(SCRIPTS / "tree_hash.py"), "--repo", str(repo), "--expect", expect])
+    return rc == 0
+
+
 def tree_matches(repo, log_text):
     m = re.search(r"\[assert\] TREE_HASH:\s*([0-9a-f]{40})", log_text)
     if not m:
         return False
-    rc, _, _ = sh([PY, "-X", "utf8", str(SCRIPTS / "tree_hash.py"), "--repo", str(repo), "--expect", m.group(1)])
-    return rc == 0
+    return tree_hash_matches(repo, m.group(1))
 
 
 def is_pass_json(p):
@@ -556,7 +564,17 @@ def cmd_gate(a):
     return 0 if _v == "PASS" else 3
 
 
-def cmd_commit(a):
+COMMIT_MANIFEST = "06_commit.json"
+
+
+def _commit_tid(D):
+    D = Path(D)
+    return load_toml(D / "02_task.md").get("id", D.name)
+
+
+def commit_prepare(a):
+    """commit --prepare：校验 + 把提交清单（files / TREE_HASH / message）写进运行目录，不写仓库。"""
+    import datetime as _dt
     D = Path(a.child_dir).resolve(); repo = a.repo
     if not require_confirm(D.parent.parent):
         return 1
@@ -566,24 +584,59 @@ def cmd_commit(a):
         return 1
     if not is_pass_json(D / "05_review.json"):
         print("[sop] 05_review.json 不是 PASS —— 复核通过才能提交"); return 1
-    if not tag_exists(repo, load_toml(D / "02_task.md").get("id", D.name)):
+    tid = _commit_tid(D)
+    if not tag_exists(repo, tid):
         print("[sop] 还没 assert --start —— 先 start 再改代码"); return 1
-    log = (D / "04_assert.log").read_text(encoding="utf-8", errors="replace")
+    try:
+        log = (D / "04_assert.log").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        print("[sop] 缺 assert 日志:", D / "04_assert.log"); return 1
     m = re.search(r"^\s*changed\s*:\s*(.+)$", log, re.M)
     files = [x.strip() for x in m.group(1).split(",")] if m else []
     files = [f for f in files if f and f != "(none)"]
     if not files:
         print("[sop] assert 日志里没有 changed 列表"); return 1
-    tid = load_toml(D / "02_task.md").get("id", D.name)
     if not state_has(D.parent.parent, "gate", tid, file_sha(D / "02_task.md")):
         print("[sop] 状态机：没有 gate PASS 记录 → 拒绝提交"); return 1
-    msg = a.message or str(tid)
+    h = re.search(r"\[assert\] TREE_HASH:\s*([0-9a-f]{40})", log)
+    if not h:
+        print("[sop] assert 日志里没有 TREE_HASH"); return 1
+    msg = getattr(a, "message", "") or str(tid)
+    man = {"tid": str(tid), "task_sha": file_sha(D / "02_task.md"), "files": files,
+           "tree_hash": h.group(1), "message": msg,
+           "repo": str(Path(repo).resolve()) if repo else "",
+           "prepared_at": _dt.datetime.now().isoformat(timespec="seconds")}
+    mp = D / COMMIT_MANIFEST
+    mp.write_text(json.dumps(man, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    print("[sop] commit prepared:", tid, "->", mp)
+    return 0
+
+
+def commit_apply(a):
+    """commit --apply：只读 06_commit.json + git add/commit（含 ledger），不写运行目录。"""
+    D = Path(a.child_dir).resolve(); repo = a.repo
+    mp = D / COMMIT_MANIFEST
+    try:
+        man = json.loads(mp.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        print(f"[sop] 缺提交清单 {mp.name}（或不是合法 JSON）→ 先跑 commit --prepare"); return 1
+    if not isinstance(man, dict):
+        print(f"[sop] {mp.name} 格式不对 → 先跑 commit --prepare"); return 1
+    tid = str(man.get("tid") or "").strip()
+    msg = str(man.get("message") or "").strip()
+    expect = str(man.get("tree_hash") or "").strip()
+    files = [str(x).strip() for x in (man.get("files") or []) if str(x).strip()]
+    if not (tid and msg and expect and files):
+        print(f"[sop] {mp.name} 缺 tid/message/tree_hash/files → 先重跑 commit --prepare"); return 1
+    want_sha = str(man.get("task_sha") or "").strip()
+    if want_sha and want_sha != file_sha(D / "02_task.md"):
+        print(f"[sop] {mp.name} 与当前 02_task.md 不符（任务单已改/relock）→ 先重跑 commit --prepare"); return 1
     _lp = Path(repo) / "docs" / "metrics" / "ledger.jsonl"
     _saved = _lp.read_bytes() if _lp.exists() else None
     _dirty = sh(["git", "-C", repo, "status", "--porcelain", "--", "docs/metrics/ledger.jsonl"])[1].strip()
     if _dirty:
         sh(["git", "-C", repo, "checkout", "--", "docs/metrics/ledger.jsonl"])
-    _ok = tree_matches(repo, log)
+    _ok = tree_hash_matches(repo, expect)
     if _dirty and _saved is not None:
         _lp.write_bytes(_saved)
     if not _ok:
@@ -595,15 +648,30 @@ def cmd_commit(a):
                        "commit", "-q", "-m", msg])
     if rc != 0:
         print("[sop] commit 失败:", (err or out)[:300]); return 1
-    h = re.search(r"\[assert\] TREE_HASH:\s*(\S+)", log)
-    if h:
-        rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "tree_hash.py"), "--repo", repo,
-                           "--expect", h.group(1), "--head"])
-        if rc != 0:
-            print("[sop] tree_hash 不一致:", (out or err)[:200]); return 1
+    rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "tree_hash.py"), "--repo", repo,
+                       "--expect", expect, "--head"])
+    if rc != 0:
+        print("[sop] tree_hash 不一致:", (out or err)[:200]); return 1
     commit_ledger(repo, tid)
-    state_add(D.parent.parent, "commit", tid, file_sha(D / "02_task.md"))
-    print("[sop] committed:", tid, "| tree OK" if h else "")
+    print("[sop] committed:", tid, "| tree OK")
+    return 0
+
+
+def cmd_commit(a):
+    """默认 = prepare + apply（兼容旧 commit）；--prepare / --apply 各自只做一半。"""
+    mode = getattr(a, "mode", "")
+    if mode == "prepare":
+        return commit_prepare(a)
+    if mode == "apply":
+        return commit_apply(a)
+    rc = commit_prepare(a)
+    if rc != 0:
+        return rc
+    rc = commit_apply(a)
+    if rc != 0:
+        return rc
+    D = Path(a.child_dir).resolve()
+    state_add(D.parent.parent, "commit", _commit_tid(D), file_sha(D / "02_task.md"))
     return 0
 
 
@@ -717,6 +785,12 @@ def main(argv=None):
     p = sub.add_parser("start"); p.add_argument("--repo", required=True); p.add_argument("--child-dir", required=True)
     p = sub.add_parser("gate"); p.add_argument("--repo", required=True); p.add_argument("--child-dir", required=True)
     p = sub.add_parser("commit"); p.add_argument("--repo", required=True); p.add_argument("--child-dir", required=True); p.add_argument("--message", default="")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--prepare", dest="mode", action="store_const", const="prepare",
+                   help="只校验并把提交清单 06_commit.json（files/TREE_HASH/message）写进运行目录，不写仓库")
+    g.add_argument("--apply", dest="mode", action="store_const", const="apply",
+                   help="只按 06_commit.json 做 git add/commit（含 ledger），不写运行目录")
+    p.set_defaults(mode="")
     p = sub.add_parser("integrate"); p.add_argument("--repo", required=True); p.add_argument("--workdir", required=True)
     p = sub.add_parser("status"); p.add_argument("--workdir", required=True)
     p = sub.add_parser("confirm"); p.add_argument("--workdir", required=True); p.add_argument("--text", required=True); p.add_argument("--challenge", default="")
