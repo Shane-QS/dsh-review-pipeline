@@ -361,51 +361,53 @@ def strip_fence(t):
     return t
 
 
+CODE_PRIORITY = {
+    "draft": ["REQ_CONFLICT", "DRAFT_MISSING", "DRAFT_OVERREACH"],
+    "review": ["SECRET_LEAK", "REGRESSION", "MISSING_SPEC", "OUT_OF_SCOPE"],
+    "plan": ["PLAN_CONFLICT", "PLAN_MISSING", "PLAN_OVERREACH"],
+    "integration": ["INT_REGRESSION", "INT_CONFLICT", "INT_MISSING"],
+}
+
+
 def validate(obj, stage):
+    """严格校验判官输出：FLAG 需 issues 非空、codes/code 与 issues 及优先级一致；
+    PASS 需 code/codes/issues 为空；顶层 reason 必须非空。"""
     if not isinstance(obj, dict):
         return "not a JSON object"
     v = obj.get("verdict")
     if v not in ("PASS", "FLAG"):
         return "verdict not in {PASS,FLAG}: %r" % (v,)
-    wl = {"draft": DRAFT_CODES, "review": REVIEW_CODES, "plan": PLAN_CODES,
-          "integration": INTEGRATION_CODES}.get(stage, REVIEW_CODES)
+    order = CODE_PRIORITY.get(stage, CODE_PRIORITY["review"])
+    wl = set(order)
+    reason = obj.get("reason")
+    if not isinstance(reason, str) or not reason.strip():
+        return "top-level reason must be a non-empty string: %r" % (reason,)
     issues = obj.get("issues")
-    if issues is not None:
-        if not isinstance(issues, list):
-            return "issues must be a list"
+    if issues is not None and not isinstance(issues, list):
+        return "issues must be a list"
+    if issues:
         for it in issues:
             if not isinstance(it, dict) or it.get("code") not in wl:
                 return "issues item needs code in whitelist: %r" % (it,)
             if not isinstance(it.get("reason"), str) or not it.get("reason", "").strip():
                 return "issues item needs non-empty reason: %r" % (it,)
-        if v == "PASS" and issues:
-            return "PASS must have issues empty, got %r" % (issues,)
-        if v == "FLAG" and issues:
-            icodes = []
-            for it in issues:
-                if it["code"] not in icodes:
-                    icodes.append(it["code"])
-            if obj.get("codes") is None:
-                obj["codes"] = icodes
-            elif isinstance(obj.get("codes"), list) and set(obj["codes"]) != set(icodes):
-                return "codes %r != codes from issues %r" % (obj["codes"], icodes)
-            if obj.get("code") is None:
-                obj["code"] = icodes[0]
     code = obj.get("code")
     codes = obj.get("codes")
     if v == "FLAG":
-        if code not in wl:
-            return "FLAG with illegal code %r (whitelist %s)" % (code, sorted(wl))
-        if codes is not None:
-            if not isinstance(codes, list) or not codes or any(x not in wl for x in codes):
-                return "codes must be a non-empty list within whitelist: %r" % (codes,)
-            if code not in codes:
-                return "code %r must be one of codes %r" % (code, codes)
+        if not issues:
+            return "FLAG requires non-empty issues, got %r" % (issues,)
+        expected = [c for c in order if any(it["code"] == c for it in issues)]
+        if not isinstance(codes, list) or codes != expected:
+            return "codes must equal issues codes deduped and sorted by priority: %r != %r" % (codes, expected)
+        if code != expected[0]:
+            return "code must be highest-priority code %r, got %r" % (expected[0], code)
     else:
         if code not in (None, "null", ""):
             return "PASS must have code=null, got %r" % (code,)
         if codes not in (None, [], "null"):
             return "PASS must have codes empty/null, got %r" % (codes,)
+        if issues not in (None, [], "null"):
+            return "PASS must have issues empty/null, got %r" % (issues,)
     adv = obj.get("advice")
     if adv is not None:
         if not isinstance(adv, list) or any(not isinstance(x, str) for x in adv):
