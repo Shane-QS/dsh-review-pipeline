@@ -14,19 +14,27 @@
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
+
+
+def new_tmpdir(prefix):
+    """运行目录 / state 目录下的普通临时目录（继承沙箱授权；不用系统 temp）。"""
+    scripts = str(Path(__file__).resolve().parent)
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    import sop
+    return sop.new_tmpdir(prefix)
 
 
 def worktree_tree(repo):
     """临时 index 里把工作树写成 tree；返回 hash。"""
     repo = str(Path(repo).resolve())
-    tf = tempfile.NamedTemporaryFile(prefix="dsh-treeidx-", delete=False)
-    tf.close()
+    td = new_tmpdir("dsh-treeidx")
     env = os.environ.copy()
-    env["GIT_INDEX_FILE"] = tf.name
+    env["GIT_INDEX_FILE"] = str(td / "index")
     try:
         for args in (["read-tree", "HEAD"], ["add", "-A"]):
             r = subprocess.run(["git", "-C", repo] + args, env=env,
@@ -39,10 +47,7 @@ def worktree_tree(repo):
             raise RuntimeError("git write-tree failed: " + (r.stderr or "")[:300])
         return r.stdout.strip()
     finally:
-        try:
-            os.unlink(tf.name)
-        except OSError:
-            pass
+        shutil.rmtree(td, ignore_errors=True)
 
 
 def head_tree(repo):

@@ -30,11 +30,10 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
-import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 
-JUNK = ("__pycache__/", ".pytest_cache/", ".ruff_cache/")
+JUNK = ("__pycache__/", ".pytest_cache/", ".ruff_cache/", ".cross-session/")
 
 # 流水线工具自己写的 metrics：不算执行器改动（不计越权/行数/密钥扫描）
 TOOL_METRICS = ("docs/metrics/ledger.jsonl", "docs/metrics/rounds.json", "docs/metrics/kb_log.jsonl")
@@ -82,6 +81,15 @@ def cmd(args, cwd=None, timeout=300):
         return 127, "", "not found: " + str(args[0])
     except subprocess.TimeoutExpired:
         return 124, "", "timeout"
+
+
+def new_tmpdir(prefix):
+    """运行目录 / state 目录下的普通临时目录（继承沙箱授权；不用系统 temp）。"""
+    scripts = str(Path(__file__).resolve().parent)
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    import sop
+    return sop.new_tmpdir(prefix)
 
 
 def git(repo, *args, timeout=300):
@@ -167,7 +175,7 @@ def _ignored_volatile(p):
     """跑测试/工具自己会变的缓存和日志：不算越权。"""
     if p.endswith(".pyc") or p.startswith("_probe/"):
         return True
-    for d in (".pytest_cache/", ".ruff_cache/", ".mypy_cache/", ".tox/"):
+    for d in (*JUNK, ".mypy_cache/", ".tox/"):
         if p.startswith(d) or ("/" + d) in ("/" + p):
             return True
     return False
@@ -325,7 +333,8 @@ def diff_numstat(repo, base):
 
 
 def collect_tests(repo):
-    rc, out, err = cmd([PY, "-m", "pytest", "--collect-only", "-q"],
+    rc, out, err = cmd([PY, "-m", "pytest", "--collect-only", "-q",
+                        "--basetemp", str(new_tmpdir("pytest"))],
                        cwd=str(repo), timeout=300)
     if rc == 127 or "No module named pytest" in (out + err):
         return None
@@ -494,7 +503,7 @@ def added_lines(repo, base, files):
 
 def fail_to_pass(repo, base, rn):
     """新测试在基线上必须失败（FAIL_TO_PASS）。返回 (ok, detail)."""
-    tmp = tempfile.mkdtemp(prefix="dsh-f2p-")
+    tmp = new_tmpdir("dsh-f2p")
     rc, out, err = git(repo, "worktree", "add", "--detach", tmp, base)
     if rc != 0:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -506,7 +515,8 @@ def fail_to_pass(repo, base, rn):
             if src.exists():
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src, dst)
-        rc2, o2, e2 = cmd([PY, "-m", "pytest", "-q", "--tb=no", *rn], cwd=tmp, timeout=300)
+        rc2, o2, e2 = cmd([PY, "-m", "pytest", "-q", "--tb=no",
+                           "--basetemp", str(new_tmpdir("pytest-f2p")), *rn], cwd=tmp, timeout=300)
         return rc2 != 0, ((o2 or "") + (e2 or ""))[-200:]
     finally:
         git(repo, "worktree", "remove", "--force", tmp)
@@ -571,7 +581,8 @@ def main(argv=None):
         if rc2 != 0 or not head.strip():
             print("[assert] 取 HEAD 失败"); return 1
         col = collect_tests(repo)
-        rc3, o3, e3 = cmd([PY, "-m", "pytest", "-q", "--tb=no"], cwd=str(repo), timeout=300)
+        rc3, o3, e3 = cmd([PY, "-m", "pytest", "-q", "--tb=no",
+                           "--basetemp", str(new_tmpdir("pytest"))], cwd=str(repo), timeout=300)
         cnt = parse_pytest_counts((o3 or "") + (e3 or ""))
         st = {"task": tid, "repo": str(repo), "head": head.strip(), "tag": tag,
               "collected": col or [], "has_pytest": col is not None,
@@ -674,7 +685,8 @@ def main(argv=None):
                                      "total": sum(cc.values())}
 
     # 4) pytest
-    rc, out, err = cmd([PY, "-m", "pytest", "-q", "--tb=short", "-rA"], cwd=str(repo), timeout=600)
+    rc, out, err = cmd([PY, "-m", "pytest", "-q", "--tb=short", "-rA",
+                        "--basetemp", str(new_tmpdir("pytest"))], cwd=str(repo), timeout=600)
     full = (out or "") + (("\n" + err) if err else "")
     if rc == 127 or "No module named pytest" in full:
         res["checks"]["pytest"] = {"ok": True, "skipped": True, "detail": "pytest 没装 → SKIP"}

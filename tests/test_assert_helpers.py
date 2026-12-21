@@ -104,6 +104,25 @@ def test_golden_latest_auto_allowed():
     assert not a.is_tool_metric("docs/golden/latest.json")
 
 
+def test_cross_session_is_junk(tmp_path):
+    """跨会话插件在仓库里生成的 .cross-session/ 不算执行器越权（ignored_files / ignored_snapshot 都豁免）。"""
+    import subprocess
+
+    assert ".cross-session/" in a.JUNK
+    assert a._ignored_volatile(".cross-session/registry.json")
+    assert a._ignored_volatile("nested/.cross-session/registry.json")
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "-C", str(repo), "init", "-q"],
+                   check=False, capture_output=True)
+    (repo / ".git" / "info" / "exclude").write_text(".cross-session/\n", encoding="utf-8")
+    (repo / ".cross-session").mkdir()
+    (repo / ".cross-session" / "registry.json").write_text("{}", encoding="utf-8")
+    assert ".cross-session/registry.json" not in a.ignored_files(repo)
+    assert not any(".cross-session" in k for k in a.ignored_snapshot(repo))
+
+
 def test_start_without_git_tag(tmp_path, monkeypatch):
     """--start 不依赖 git tag：tag 写不了也能存 state 基线；
     sop/isolate 读基线时能用 state（tag 仍兼容）。"""

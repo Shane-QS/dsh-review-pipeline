@@ -189,3 +189,27 @@ def test_ledger_path_env(tmp_path, monkeypatch):
 
     monkeypatch.delenv("DSH_LEDGER")
     assert ledger.ledger_path() == default
+
+
+def test_rounds_path_env(tmp_path, monkeypatch):
+    import json
+
+    import round_guard
+
+    monkeypatch.delenv("DSH_LEDGER", raising=False)
+    default = Path(round_guard.F)
+    before = default.read_bytes() if default.exists() else b""
+    assert round_guard.rounds_path() == default
+
+    run_ledger = tmp_path / "run" / "ledger.jsonl"
+    monkeypatch.setenv("DSH_LEDGER", str(run_ledger))
+    want = run_ledger.parent / "rounds.json"
+    assert round_guard.rounds_path() == want
+
+    round_guard.save({"T-1": {"rounds": 0}})
+    assert json.loads(want.read_text(encoding="utf-8")) == {"T-1": {"rounds": 0}}
+    assert round_guard.load() == {"T-1": {"rounds": 0}}
+    assert (default.read_bytes() if default.exists() else b"") == before
+
+    monkeypatch.setenv("DSH_LEDGER", "   ")
+    assert round_guard.rounds_path() == default

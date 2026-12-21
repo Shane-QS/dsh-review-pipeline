@@ -39,6 +39,31 @@ def sh(args, cwd=None):
     return r.returncode, (r.stdout or ""), (r.stderr or "")
 
 
+def tmp_root():
+    """临时目录根：运行目录（DSH_LEDGER 同目录）> state 目录（DSH_STATE_DIR）> 仓库 _probe/tmp。
+
+    系统 temp 不在沙箱授权里；运行目录 / state 目录是继承授权的普通目录。
+    """
+    led = (os.environ.get("DSH_LEDGER") or "").strip()
+    if led:
+        return Path(led).parent
+    state = (os.environ.get("DSH_STATE_DIR") or "").strip()
+    if state:
+        return Path(state)
+    return ROOT / "_probe" / "tmp"
+
+
+def new_tmpdir(prefix="dsh"):
+    """在 tmp_root() 下用 os.makedirs 建普通临时目录（不用系统临时目录），进程结束时清理。"""
+    import atexit
+    import shutil
+    import uuid
+    d = tmp_root() / "tmp" / f"{prefix}-{uuid.uuid4().hex[:12]}"
+    os.makedirs(d, exist_ok=True)
+    atexit.register(shutil.rmtree, d, ignore_errors=True)
+    return d
+
+
 def load_toml(path):
     txt = Path(path).read_text(encoding="utf-8", errors="replace")
     m = re.search(r"```toml\s*\n(.*?)```", txt, re.S)
@@ -282,12 +307,8 @@ def frozen_gate_scripts(repo, tid):
     返回 None 表示取不到（gate 必须失败关闭，不能退回去跑工作树里的门禁脚本）。
     临时目录在进程结束时清理。
     """
-    import atexit
-    import shutil
     import tarfile
-    import tempfile
-    tmp = Path(tempfile.mkdtemp(prefix="dsh-gate-"))
-    atexit.register(shutil.rmtree, tmp, ignore_errors=True)
+    tmp = new_tmpdir("dsh-gate")
     tar_path = tmp / "scripts.tar"
     ref = baseline_ref(repo, tid)
     rc, out, err = sh(["git", "-C", str(repo), "archive", "--format=tar",

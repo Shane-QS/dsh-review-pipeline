@@ -13,6 +13,7 @@
 import argparse
 import datetime as dt
 import json
+import os
 import sys
 import urllib.request
 import winreg
@@ -22,6 +23,14 @@ ROOT = Path(__file__).resolve().parent.parent
 F = ROOT / "docs" / "metrics" / "rounds.json"
 DEFAULT_CAP = 1.0
 MAX_ROUNDS = 2
+
+
+def rounds_path():
+    """rounds.json 路径：DSH_LEDGER 有值时用其同目录下的 rounds.json，默认不变。"""
+    env = (os.environ.get("DSH_LEDGER") or "").strip()
+    if env:
+        return Path(env).parent / "rounds.json"
+    return F
 
 
 def credits():
@@ -35,17 +44,19 @@ def credits():
 
 
 def load():
-    if F.exists():
+    p = rounds_path()
+    if p.exists():
         try:
-            return json.loads(F.read_text(encoding="utf-8"))
+            return json.loads(p.read_text(encoding="utf-8"))
         except Exception:
             return {}
     return {}
 
 
 def save(d):
-    F.parent.mkdir(parents=True, exist_ok=True)
-    F.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    p = rounds_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 def main(argv=None):

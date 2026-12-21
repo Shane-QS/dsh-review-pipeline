@@ -12,13 +12,22 @@
 退出码：0 = 全批 PASS ｜ 3 = 任一批 FLAG ｜ 4 = 任一批 JUDGE_ERROR
 """
 import argparse
+import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 JUDGE = Path(__file__).with_name("judge.py")
 STAGE_MISSING = {"review": "MISSING_SPEC", "integration": "INT_MISSING"}
+
+
+def new_tmpdir(prefix):
+    """运行目录 / state 目录下的普通临时目录（继承沙箱授权；不用系统 temp）。"""
+    scripts = str(Path(__file__).resolve().parent)
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    import sop
+    return sop.new_tmpdir(prefix)
 
 
 def split_diff(diff):
@@ -85,7 +94,8 @@ def main(argv=None):
 
     codes = []
     missing_code = STAGE_MISSING[a.stage]
-    with tempfile.TemporaryDirectory(prefix="judge-batch-") as td:
+    td = new_tmpdir("judge-batch")
+    try:
         for i, b in enumerate(bs, 1):
             names = []
             for txt in b:
@@ -108,6 +118,8 @@ def main(argv=None):
             if r.stderr:
                 sys.stderr.write(r.stderr)
             codes.append(r.returncode)
+    finally:
+        shutil.rmtree(td, ignore_errors=True)
 
     if any(c == 4 for c in codes):
         print("[judge_batch] VERDICT: JUDGE_ERROR"); return 4
