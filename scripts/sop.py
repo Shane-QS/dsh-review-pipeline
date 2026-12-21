@@ -114,6 +114,20 @@ def require_fresh_child_drafts(W):
     return True
 
 
+def draft_fresh(D):
+    """子单 03_draft.json 的 _inputs.task_sha 是否等于当前 02_task.md 的 sha。"""
+    D = Path(D)
+    want = task_sha(D / "02_task.md")
+    return bool(want) and _inputs_task_sha(D / "03_draft.json") == want
+
+
+def plan_fresh(W):
+    """父单 03_plan_review.json 的 _inputs.task_sha 是否等于当前 01_parent.md 的 sha。"""
+    W = Path(W)
+    want = task_sha(W / "01_parent.md")
+    return bool(want) and _inputs_task_sha(W / "03_plan_review.json") == want
+
+
 def state_add(W, cmd, tid, task_sha, extra=None):
     import datetime as _dt
     p = Path(W) / ".sop" / "state.jsonl"
@@ -756,6 +770,8 @@ def cmd_integrate(a):
                        "--parent", "--dir", str(W), "--repo", repo])
     commit_ledger(repo, "integration")
     print(out or err)
+    if rc == 0:
+        state_add(W, "integrate", parent, file_sha(W / "01_parent.md"))
     return rc
 
 
@@ -771,6 +787,216 @@ def cmd_status(a):
             except Exception:
                 v = "?"
         print(d.name, "review=", v, "assert=", (d / "04_assert.log").exists())
+    return 0
+
+
+def _child_tasks(W):
+    sub = Path(W) / "subtasks"
+    if not sub.is_dir():
+        return []
+    return [d for d in sorted(sub.iterdir()) if d.is_dir() and (d / "02_task.md").exists()]
+
+
+def _child_dir_from_args(W, a):
+    cd = str(getattr(a, "child_dir", "") or "").strip()
+    if cd:
+        return Path(cd).resolve()
+    child = str(getattr(a, "child", "") or "").strip()
+    if child:
+        return Path(W).resolve() / "subtasks" / child
+    return None
+
+
+def next_action(W, repo=""):
+    """读 state/产物，给出下一步唯一合法动作（dict: action / command / reason）。
+
+    只读，不改任何文件。顺序即调度官唯一允许推进的顺序：
+    orig → kb → plan → confirm → parent-start →（逐个子单）child-orig →
+    child-draft → start → exec-prompt → gate → commit → integrate → done。
+    """
+    W = Path(W).resolve()
+    repo = str(repo or "").strip()
+    orig = W / "00_orig.txt"
+    try:
+        orig_txt = orig.read_text(encoding="utf-8", errors="replace").strip() if orig.exists() else ""
+    except OSError:
+        orig_txt = ""
+    if not orig_txt:
+        return {"action": "orig",
+                "command": f'python scripts/sop.py orig --workdir "{W}"',
+                "reason": "缺 00_orig.txt（主人原话，逐字）"}
+    if not kb_ok(W):
+        return {"action": "kb_lookup",
+                "command": f'python scripts/kb_lookup.py --query "<关键词>" --out "{W / "00_kb.md"}"',
+                "reason": "缺 00_kb.md（或为空）"}
+    parent_md = W / "01_parent.md"
+    if not parent_md.exists():
+        return {"action": "write-parent", "command": f'写 "{parent_md}"',
+                "reason": "缺父任务单 01_parent.md"}
+    if (not is_pass_json(W / "03_parent_draft.json") or not is_pass_json(W / "03_plan_review.json")
+            or not plan_fresh(W)):
+        return {"action": "plan",
+                "command": f'python scripts/sop.py plan --workdir "{W}"',
+                "reason": "父单审单/拆单审单缺 PASS 或已过期（父单已改）"}
+    if not confirm_ok(W):
+        try:
+            import hashlib
+            sha6 = hashlib.sha256(parent_md.read_bytes()).hexdigest()[:6]
+        except OSError:
+            sha6 = ""
+        return {"action": "confirm",
+                "command": (f'python scripts/sop.py confirm --workdir "{W}" '
+                            f'--text "<主人确认原话>" --challenge {sha6}'),
+                "reason": "缺 01_confirm.txt 或与当前父单 sha 不符"}
+    parent_id = load_toml(parent_md).get("id", "parent")
+    if repo and not tag_exists(repo, parent_id):
+        return {"action": "parent-start",
+                "command": (f'python scripts/assert.py --repo "{repo}" '
+                            f'--task "{parent_md}" --start'),
+                "reason": f"父单还没 assert --start（{parent_id} 无基线）"}
+    children = _child_tasks(W)
+    if not children:
+        return {"action": "split",
+                "command": f'写 "{W / "subtasks"}" 下的子任务单 02_task.md',
+                "reason": "没有子任务单（subtasks/*/02_task.md）"}
+    for D in children:
+        td = load_toml(D / "02_task.md")
+        tid = str(td.get("id", D.name))
+        sha = file_sha(D / "02_task.md")
+        if not (D / "01_orig.txt").exists():
+            return {"action": "child-orig",
+                    "command": f'写 "{D / "01_orig.txt"}"（子单原话片段）',
+                    "reason": f"{D.name} 缺 01_orig.txt"}
+        if not is_pass_json(D / "03_draft.json") or not draft_fresh(D):
+            return {"action": "child-draft",
+                    "command": (f'python scripts/sop.py child-draft --workdir "{W}" '
+                                f'--child "{D.name}"'),
+                    "reason": f"{D.name} 的子单审单缺 PASS 或已过期（子单已改）"}
+        if not state_has(W, "start", tid, sha) or (repo and not tag_exists(repo, tid)):
+            return {"action": "start",
+                    "command": f'python scripts/sop.py start --repo "{repo or "R"}" --child-dir "{D}"',
+                    "reason": f"{tid} 还没 start（先 start 再改代码）"}
+        if not state_has(W, "gate", tid, sha):
+            if (D / "05_review.json").exists() or state_has(W, "round", tid, sha):
+                return {"action": "round2",
+                        "command": (f'python scripts/sop.py exec-prompt --workdir "{W}" '
+                                    f'--child "{D.name}"'),
+                        "reason": f"{tid} 上一轮未通过（assert FAIL / 复核 FLAG）→ 换模型返工后重跑 gate"}
+            return {"action": "exec-prompt",
+                    "command": (f'python scripts/sop.py exec-prompt --workdir "{W}" '
+                                f'--child "{D.name}"'),
+                    "reason": f"{tid} 已 start，等执行器按任务单改代码"}
+        if not state_has(W, "commit", tid, sha):
+            return {"action": "commit",
+                    "command": (f'python scripts/sop.py commit --repo "{repo or "R"}" '
+                                f'--child-dir "{D}"'),
+                    "reason": f"{tid} 的 gate 已 PASS，还没提交"}
+    if not state_has(W, "integrate", parent_id, file_sha(parent_md)):
+        return {"action": "integrate",
+                "command": f'python scripts/sop.py integrate --repo "{repo or "R"}" --workdir "{W}"',
+                "reason": "所有子单已提交，还没做集成"}
+    return {"action": "done", "command": "", "reason": "所有子单已提交且集成已通过"}
+
+
+def cmd_next(a):
+    act = next_action(a.workdir, getattr(a, "repo", "") or "")
+    print(json.dumps(act, ensure_ascii=False))
+    return 0
+
+
+def ready_problems(W, D, repo=""):
+    """执行前闸的全部条件；返回缺失/过期项列表（空 = 可以执行）。"""
+    W = Path(W).resolve()
+    D = Path(D).resolve()
+    repo = str(repo or "").strip()
+    probs = []
+    parent_md = W / "01_parent.md"
+    if not parent_md.exists():
+        probs.append("缺 01_parent.md")
+    if not is_pass_json(W / "03_parent_draft.json"):
+        probs.append("父单审单 03_parent_draft.json 不是 PASS")
+    if not is_pass_json(W / "03_plan_review.json"):
+        probs.append("拆单审单 03_plan_review.json 不是 PASS")
+    elif not plan_fresh(W):
+        probs.append("03_plan_review.json 已过期（父单已改）→ 重跑 sop plan")
+    if not confirm_ok(W):
+        probs.append("缺 01_confirm.txt（或为空/与当前父单 sha 不符）→ 先让主人确认")
+    task_md = D / "02_task.md"
+    if not task_md.exists():
+        probs.append(f"缺 {task_md}")
+        return probs
+    if not is_pass_json(D / "03_draft.json"):
+        probs.append("子单审单 03_draft.json 不是 PASS")
+    elif not draft_fresh(D):
+        probs.append("03_draft.json 已过期（子单已改）→ 重跑 child-draft")
+    tid = load_toml(task_md).get("id", D.name)
+    if not state_has(W, "start", tid, file_sha(task_md)):
+        probs.append(f"状态机缺 {tid} 的 start 成功记录（或 task_sha 不符）→ 先 sop start")
+    if repo:
+        if not tag_exists(repo, tid):
+            probs.append(f"还没 assert --start（缺 state 基线 / tag dsh/{tid}-before）")
+        ok, msg = parent_started(repo, task_md)
+        if not ok:
+            probs.append(msg)
+    return probs
+
+
+def cmd_ready(a):
+    W = Path(a.workdir).resolve()
+    D = _child_dir_from_args(W, a)
+    if D is None:
+        print("[sop] ready 需要 --child-dir <D> 或 --child <子id>")
+        return 1
+    probs = ready_problems(W, D, getattr(a, "repo", "") or "")
+    if probs:
+        for p in probs:
+            print("[sop] NOT READY:", p)
+        return 1
+    print("[sop] READY:", load_toml(D / "02_task.md").get("id", D.name))
+    return 0
+
+
+def build_exec_prompt(W, D, repo=""):
+    """固定执行器提示：任务单路径 + 按单做 / 不 commit / 回调度。"""
+    W = Path(W).resolve()
+    D = Path(D).resolve()
+    td = load_toml(D / "02_task.md")
+    allow = [str(x) for x in (td.get("allow") or [])]
+    lines = [
+        "你是「执行器」，只负责按任务单改代码；不调度、不审自己、不提交。",
+        "",
+        f"任务单：{D / '02_task.md'}",
+        f"原话：{D / '01_orig.txt'}",
+        f"父单：{W / '01_parent.md'}",
+    ]
+    if str(repo or "").strip():
+        lines.append(f"仓库：{Path(repo).resolve()}")
+    lines += [
+        "",
+        "必须遵守：",
+        "1. 按任务单做：只改任务单 allow 内的文件，不改任务单，不碰 allow 外任何文件。",
+        "2. allow：" + (", ".join(allow) if allow else "(任务单未列 allow：禁止改动，直接回调度)"),
+        "3. 不 git commit / git push；不跑 judge / assert / flow_check / sop gate / sop commit。",
+        "4. 不自己审自己，不替调度做决定；任务单有歧义就停下回调度问，不要自行扩范围。",
+        "5. 改完跑任务单给的验证命令（默认：python -X utf8 -m pytest tests -q），如实记录结果。",
+        "6. 完成后用 cross_session_reply 回调度：改了哪些文件 + 验证命令和结果 + 失败原因（如有）。",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def cmd_exec_prompt(a):
+    W = Path(a.workdir).resolve()
+    D = _child_dir_from_args(W, a)
+    if D is None or not (D / "02_task.md").exists():
+        print("[sop] exec-prompt 需要存在的任务单：--child-dir <D> 或 --child <子id>")
+        return 1
+    text = build_exec_prompt(W, D, getattr(a, "repo", "") or "")
+    out = str(getattr(a, "out", "") or "").strip()
+    if out:
+        op = Path(out).resolve()
+        op.parent.mkdir(parents=True, exist_ok=True)
+        op.write_text(text, encoding="utf-8")
+    print(text, end="")
     return 0
 
 
@@ -794,11 +1020,22 @@ def main(argv=None):
     p = sub.add_parser("integrate"); p.add_argument("--repo", required=True); p.add_argument("--workdir", required=True)
     p = sub.add_parser("status"); p.add_argument("--workdir", required=True)
     p = sub.add_parser("confirm"); p.add_argument("--workdir", required=True); p.add_argument("--text", required=True); p.add_argument("--challenge", default="")
+    p = sub.add_parser("next"); p.add_argument("--workdir", required=True); p.add_argument("--repo", default="")
+    p = sub.add_parser("ready"); p.add_argument("--workdir", required=True); p.add_argument("--repo", default="")
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--child-dir", default="")
+    g.add_argument("--child", default="")
+    p = sub.add_parser("exec-prompt"); p.add_argument("--workdir", required=True); p.add_argument("--repo", default="")
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--child-dir", default="")
+    g.add_argument("--child", default="")
+    p.add_argument("--out", default="")
     a = ap.parse_args(argv)
 
     fn = {"preflight": cmd_preflight, "orig": cmd_orig, "plan": cmd_plan, "child-draft": cmd_child_draft,
           "start": cmd_start, "gate": cmd_gate, "commit": cmd_commit,
-          "integrate": cmd_integrate, "status": cmd_status, "confirm": cmd_confirm}[a.cmd]
+          "integrate": cmd_integrate, "status": cmd_status, "confirm": cmd_confirm,
+          "next": cmd_next, "ready": cmd_ready, "exec-prompt": cmd_exec_prompt}[a.cmd]
     return fn(a)
 
 

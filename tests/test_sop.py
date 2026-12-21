@@ -716,3 +716,84 @@ def test_gate_runs_assert_under_guard(tmp_path, monkeypatch):
     after = call[call.index("--") + 1:]
     assert after[0] == sys.executable
     assert any(x.endswith("assert.py") for x in after)
+
+
+def _sop_next_fixture(tmp_path):
+    W = tmp_path / "W"
+    D = W / "subtasks" / "C-1"
+    D.mkdir(parents=True)
+    (W / "00_orig.txt").write_text("原话", encoding="utf-8")
+    (W / "00_kb.md").write_text("kb", encoding="utf-8")
+    parent = W / "01_parent.md"
+    parent.write_text('# p\n```toml\nid = "P-1"\n```\n', encoding="utf-8")
+    (W / "03_parent_draft.json").write_text(json.dumps({"verdict": "PASS"}), encoding="utf-8")
+    (W / "03_plan_review.json").write_text(
+        json.dumps({"verdict": "PASS", "_stage": "plan",
+                    "_inputs": {"task_sha": sop.task_sha(parent)}}), encoding="utf-8")
+    (W / "01_confirm.txt").write_text(
+        json.dumps({"text": "ok", "parent_sha": sop.file_sha(parent)}), encoding="utf-8")
+    (D / "01_orig.txt").write_text("原话", encoding="utf-8")
+    task = D / "02_task.md"
+    task.write_text(
+        '# c\n```toml\nid = "C-1"\nparent = "P-1"\nallow = ["a.py", "b.py"]\n```\n',
+        encoding="utf-8")
+    (D / "03_draft.json").write_text(
+        json.dumps({"verdict": "PASS", "_inputs": {"task_sha": sop.task_sha(task)}}),
+        encoding="utf-8")
+    return W, D, parent, task
+
+
+def test_next_ready_exec_prompt(tmp_path, capsys):
+    W, D, parent, task = _sop_next_fixture(tmp_path)
+    assert sop.next_action(W)["action"] == "start"
+
+    # ready：没 start 非 0；补 start 后 0
+    assert sop.main(["ready", "--workdir", str(W), "--child-dir", str(D)]) != 0
+    assert "start" in capsys.readouterr().out
+    sop.state_add(W, "start", "C-1", sop.file_sha(task))
+    assert sop.main(["ready", "--workdir", str(W), "--child", "C-1"]) == 0
+    assert "READY" in capsys.readouterr().out
+
+    # 缺确认 → next 指回 confirm
+    cw = W / "01_confirm.txt"
+    conf = cw.read_text(encoding="utf-8")
+    cw.unlink()
+    assert sop.next_action(W)["action"] == "confirm"
+    cw.write_text(conf, encoding="utf-8")
+
+    # exec-prompt：固定提示含任务单绝对路径 / 按单做 / 不 commit / 回调度 / allow
+    assert sop.main(["exec-prompt", "--workdir", str(W), "--child", "C-1"]) == 0
+    prompt = capsys.readouterr().out
+    assert str((D / "02_task.md").resolve()) in prompt
+    assert "按任务单做" in prompt and "不 git commit" in prompt
+    assert "cross_session_reply" in prompt and "a.py" in prompt
+    outp = tmp_path / "prompt.txt"
+    assert sop.main(["exec-prompt", "--workdir", str(W), "--child-dir", str(D),
+                     "--out", str(outp)]) == 0
+    assert "cross_session_reply" in outp.read_text(encoding="utf-8")
+    capsys.readouterr()
+
+    # start 后下一步是 exec-prompt（机器输出 JSON）
+    assert sop.main(["next", "--workdir", str(W)]) == 0
+    act = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert act["action"] == "exec-prompt" and "exec-prompt" in act["command"]
+
+    # 任务单改了 → draft 过期，ready 非 0 并提示 child-draft
+    task.write_text(task.read_text(encoding="utf-8") + "# changed\n", encoding="utf-8")
+    assert sop.main(["ready", "--workdir", str(W), "--child-dir", str(D)]) != 0
+    assert "child-draft" in capsys.readouterr().out
+    (D / "03_draft.json").write_text(
+        json.dumps({"verdict": "PASS", "_inputs": {"task_sha": sop.task_sha(task)}}),
+        encoding="utf-8")
+    sop.state_add(W, "start", "C-1", sop.file_sha(task))
+    assert sop.main(["ready", "--workdir", str(W), "--child-dir", str(D)]) == 0
+    capsys.readouterr()
+
+    # gate PASS → commit → integrate → done
+    sop.state_add(W, "gate", "C-1", sop.file_sha(task))
+    (D / "05_review.json").write_text(json.dumps({"verdict": "PASS"}), encoding="utf-8")
+    assert sop.next_action(W)["action"] == "commit"
+    sop.state_add(W, "commit", "C-1", sop.file_sha(task))
+    assert sop.next_action(W)["action"] == "integrate"
+    sop.state_add(W, "integrate", "P-1", sop.file_sha(parent))
+    assert sop.next_action(W)["action"] == "done"
