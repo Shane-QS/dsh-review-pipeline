@@ -847,3 +847,101 @@ def test_next_env_prefix(tmp_path, monkeypatch, capsys):
     assert all(s["command"].startswith(pref) for s in steps)
     assert act["command"] == steps[0]["command"]
     assert "prepare" in act["reason"] and "apply" in act["reason"]
+
+
+def _paper_fixture(tmp_path):
+    W = tmp_path / "W"
+    D = W / "subtasks" / "C-1"
+    D.mkdir(parents=True)
+    (W / "01_orig.txt").write_text("你先把你修好", encoding="utf-8")
+    (W / "01_parent.md").write_text(
+        '# 父任务单 P-1\n\n## 原话（逐字）\n> 你先把你修好\n\n'
+        '```toml\nid = "P-1"\nallow = ["scripts/a.py", "tests/test_a.py"]\n'
+        'required_new_tests = ["tests/test_a.py::test_a"]\n'
+        '[[acceptance]]\nid = "A1"\ntext = "改 a"\n'
+        '[[acceptance]]\nid = "A2"\ntext = "改 b"\n```\n', encoding="utf-8")
+    (D / "02_task.md").write_text(
+        '# c\n```toml\nid = "C-1"\nparent = "P-1"\ncovers = ["A1", "A2"]\n'
+        'allow = ["scripts/a.py"]\nrequired_new_tests = ["tests/test_a.py::test_a"]\n```\n',
+        encoding="utf-8")
+    return W, D
+
+
+def test_paper_lint(tmp_path, capsys):
+    """paper-lint：原话逐字引、acceptance 全被 covers、allow、必做测试/无测试理由。"""
+    W, D = _paper_fixture(tmp_path)
+    assert sop.main(["paper-lint", "--workdir", str(W)]) == 0
+    assert "[paper-lint] PASS" in capsys.readouterr().out
+    res = sop.paper_lint(W)
+    assert res["ok"] and not res["problems"]
+    out = tmp_path / "lint.json"
+    assert sop.main(["paper-lint", "--workdir", str(W), "--out", str(out)]) == 0
+    assert json.loads(out.read_text(encoding="utf-8"))["ok"] is True
+    capsys.readouterr()
+
+    parent = W / "01_parent.md"
+    ptxt = parent.read_text(encoding="utf-8")
+    task = D / "02_task.md"
+    ttxt = task.read_text(encoding="utf-8")
+
+    # 原话没逐字引 → FAIL
+    parent.write_text(ptxt.replace("> 你先把你修好", "> 你先改好"), encoding="utf-8")
+    assert sop.main(["paper-lint", "--workdir", str(W)]) == 1
+    assert "原话" in capsys.readouterr().out
+    parent.write_text(ptxt, encoding="utf-8")
+
+    # acceptance 没被 covers → FAIL
+    task.write_text(ttxt.replace('covers = ["A1", "A2"]', 'covers = ["A1"]'), encoding="utf-8")
+    assert sop.main(["paper-lint", "--workdir", str(W)]) == 1
+    assert "A2" in capsys.readouterr().out
+    task.write_text(ttxt, encoding="utf-8")
+
+    # 缺 allow → FAIL
+    task.write_text(ttxt.replace('allow = ["scripts/a.py"]\n', ''), encoding="utf-8")
+    res = sop.paper_lint(W)
+    assert not res["ok"] and any("allow" in p for p in res["problems"])
+    task.write_text(ttxt, encoding="utf-8")
+
+    # 既没有必做测试也没有无测试理由 → FAIL
+    task.write_text(ttxt.replace('required_new_tests = ["tests/test_a.py::test_a"]\n', ''),
+                    encoding="utf-8")
+    res = sop.paper_lint(W)
+    assert not res["ok"] and any("required_new_tests" in p for p in res["problems"])
+
+    # 填 no_new_tests_reason 即可通过
+    task.write_text(ttxt.replace('required_new_tests = ["tests/test_a.py::test_a"]',
+                                 'no_new_tests_reason = "纯模板"'), encoding="utf-8")
+    assert sop.paper_lint(W)["ok"]
+
+
+def test_new_template(tmp_path, capsys):
+    """new：生成任务单模板骨架（--out 或 workdir/child 位置约定）。"""
+    import tomllib
+    out = tmp_path / "subtasks" / "C-9" / "02_task.md"
+    assert sop.main(["new", "--out", str(out), "--id", "C-9", "--parent", "P-1",
+                     "--covers", "A1,A2", "--allow", "scripts/x.py",
+                     "--tests", "tests/test_x.py::test_x"]) == 0
+    txt = out.read_text(encoding="utf-8")
+    td = sop.load_toml(out)
+    assert td == tomllib.loads(txt.split("```toml\n", 1)[1].split("```", 1)[0])
+    assert td["id"] == "C-9" and td["parent"] == "P-1"
+    assert td["covers"] == ["A1", "A2"]
+    assert td["allow"] == ["scripts/x.py"]
+    assert td["required_new_tests"] == ["tests/test_x.py::test_x"]
+    assert "## 改什么" in txt and "## 怎么验" in txt and "## 不动什么" in txt
+
+    # 已存在不覆盖
+    out.write_text("keep", encoding="utf-8")
+    assert sop.main(["new", "--out", str(out), "--id", "C-9"]) == 1
+    assert out.read_text(encoding="utf-8") == "keep"
+
+    # workdir + child 位置约定；不给测试时给无测试理由位
+    W = tmp_path / "W"
+    assert sop.main(["new", "--workdir", str(W), "--child", "C-10", "--parent", "P-1",
+                     "--reason", "只改文档"]) == 0
+    p2 = W / "subtasks" / "C-10" / "02_task.md"
+    assert p2.exists()
+    td2 = sop.load_toml(p2)
+    assert td2["id"] == "C-10" and "allow" in td2
+    assert td2["no_new_tests_reason"] == "只改文档"
+    assert "required_new_tests" not in td2

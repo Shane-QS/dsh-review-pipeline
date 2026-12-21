@@ -13,6 +13,9 @@
   python scripts/sop.py commit --apply   --repo R --child-dir D
   python scripts/sop.py integrate  --repo R --workdir W
   python scripts/sop.py status     --workdir W
+  python scripts/sop.py paper-lint --workdir W [--out PATH]
+  python scripts/sop.py new        --workdir W --child C [--id ID --parent P ...]
+  python scripts/sop.py new        --out PATH --id ID [--parent P ...]
 
 W = 工件目录（repo 外），结构：
   W/00_orig.txt  W/01_parent.md  W/03_split.json ...
@@ -830,6 +833,198 @@ def cmd_status(a):
     return 0
 
 
+def _as_str_list(v):
+    """toml 字段兼容：缺省/字符串/数组 → 非空字符串列表。"""
+    if v is None:
+        return []
+    if isinstance(v, str):
+        return [v.strip()] if v.strip() else []
+    if isinstance(v, (list, tuple)):
+        return [str(x).strip() for x in v if str(x).strip()]
+    return []
+
+
+def _csv_arg(v):
+    return [x.strip() for x in str(v or "").split(",") if x.strip()]
+
+
+def _allow_in_parent(child_p, parent_allow):
+    import fnmatch
+    c = str(child_p).replace("\\", "/").lower()
+    for pp in parent_allow:
+        p = str(pp).replace("\\", "/").lower()
+        if c == p:
+            return True
+        if p.endswith("/") and c.startswith(p):
+            return True
+        if any(ch in p for ch in "*?[") and fnmatch.fnmatch(c, p):
+            return True
+    return False
+
+
+def paper_lint(W):
+    """任务单纸面自查：原话逐字引 / acceptance 全被 covers / allow / 必做测试或无测试理由。"""
+    W = Path(W)
+    problems = []
+    try:
+        orig = (W / "01_orig.txt").read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        orig = ""
+    if not orig:
+        problems.append("缺 01_orig.txt（主人原话）")
+    try:
+        parent_txt = (W / "01_parent.md").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        parent_txt = ""
+    has_parent = bool(parent_txt.strip())
+    if not has_parent:
+        problems.append("缺 01_parent.md（父任务单）")
+    elif orig and orig not in parent_txt:
+        problems.append(f"01_parent.md 没有逐字引用原话（01_orig.txt）：{orig[:60]!r}")
+    pd = load_toml(W / "01_parent.md") if has_parent else {}
+    if has_parent and not pd:
+        problems.append("父任务单缺 ```toml 块")
+    parent_id = str(pd.get("id", "")).strip()
+    if has_parent and not parent_id:
+        problems.append("父任务单缺 id")
+    acc_ids = []
+    for x in (pd.get("acceptance") or []):
+        if not isinstance(x, dict) or not str(x.get("id", "")).strip():
+            problems.append(f"父 acceptance 条目缺 id: {x!r}")
+            continue
+        if not str(x.get("text", "")).strip():
+            problems.append(f'父验收 {x["id"]} 缺 text')
+        acc_ids.append(str(x["id"]).strip())
+    if len(acc_ids) != len(set(acc_ids)):
+        problems.append("父 acceptance id 有重复")
+    if has_parent and not acc_ids:
+        problems.append("父任务单没有 acceptance")
+    pallow = _as_str_list(pd.get("allow"))
+    if has_parent and not pallow:
+        problems.append("父任务单没有 allow")
+    if has_parent and not _as_str_list(pd.get("required_new_tests")) \
+            and not str(pd.get("no_new_tests_reason", "")).strip():
+        problems.append("父任务单没有 required_new_tests 也没有 no_new_tests_reason")
+
+    kids = _child_tasks(W)
+    if has_parent and not kids:
+        problems.append("没有子任务单（subtasks/*/02_task.md）")
+    covered = set()
+    for D in kids:
+        td = load_toml(D / "02_task.md")
+        if not td:
+            problems.append(f"{D.name} 缺 ```toml 块")
+            continue
+        cid = str(td.get("id", "")).strip() or D.name
+        if parent_id and str(td.get("parent", "")).strip() != parent_id:
+            problems.append(f"{cid} 的 parent={td.get('parent')!r} ≠ 父 id {parent_id!r}")
+        covers = _as_str_list(td.get("covers"))
+        if not covers:
+            problems.append(f"{cid} 没有 covers")
+        for c in covers:
+            if c not in acc_ids:
+                problems.append(f"{cid} covers 了不存在的验收 {c!r}")
+            covered.add(c)
+        allow = _as_str_list(td.get("allow"))
+        if not allow:
+            problems.append(f"{cid} 没有 allow")
+        for ap in allow:
+            if pallow and not _allow_in_parent(ap, pallow):
+                problems.append(f"{cid} 的 allow {ap!r} 不在父 allow 里")
+        if not _as_str_list(td.get("required_new_tests")) \
+                and not str(td.get("no_new_tests_reason", "")).strip():
+            problems.append(f"{cid} 没有 required_new_tests 也没有 no_new_tests_reason")
+    for aid in acc_ids:
+        if aid not in covered:
+            problems.append(f"父验收 {aid} 没被任何子单 covers")
+    return {"ok": not problems, "parent": parent_id, "acceptance": acc_ids,
+            "children": [d.name for d in kids], "problems": problems}
+
+
+def cmd_paper_lint(a):
+    res = paper_lint(a.workdir)
+    print("[paper-lint] %s" % ("PASS" if res["ok"] else "FAIL"))
+    for p in res["problems"]:
+        print("  - " + p)
+    out = str(getattr(a, "out", "") or "").strip()
+    if out:
+        op = Path(out)
+        op.parent.mkdir(parents=True, exist_ok=True)
+        op.write_text(json.dumps(res, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    return 0 if res["ok"] else 1
+
+
+def build_new_task(tid, parent="", covers=None, depends_on=None, allow=None,
+                   required_new_tests=None, no_new_tests_reason=""):
+    """生成任务单模板骨架（Markdown + ```toml）。"""
+    tid = str(tid or "T-YYYYMMDD-01").strip()
+    covers = list(covers or ["A1"])
+    depends_on = list(depends_on or [])
+    allow = list(allow or ["scripts/TODO.py"])
+    tests = list(required_new_tests or [])
+    reason = str(no_new_tests_reason or "").strip()
+    lines = [
+        f"# 子任务单 {tid}",
+        "",
+        "## 改什么",
+        "- TODO：写清要改的文件和改动点。",
+        "",
+        "## 怎么验",
+        "- `python -X utf8 -m pytest tests -q` 全过",
+        "",
+        "## 不动什么",
+        "- 不改提示词、不动 golden",
+        "",
+        "```toml",
+        f"id = {json.dumps(tid, ensure_ascii=False)}",
+    ]
+    if str(parent or "").strip():
+        lines.append(f"parent = {json.dumps(str(parent).strip(), ensure_ascii=False)}")
+    lines += [
+        f"covers = {json.dumps(covers, ensure_ascii=False)}",
+        f"depends_on = {json.dumps(depends_on, ensure_ascii=False)}",
+        f"allow = {json.dumps(allow, ensure_ascii=False)}",
+    ]
+    if tests:
+        lines.append(f"required_new_tests = {json.dumps(tests, ensure_ascii=False)}")
+    else:
+        lines.append("# 必做测试；确实不需要新测试时删掉下面一行并填 no_new_tests_reason")
+        lines.append('# required_new_tests = ["tests/test_x.py::test_x"]')
+        lines.append("no_new_tests_reason = "
+                     f"{json.dumps(reason or 'TODO：为什么不需要新测试', ensure_ascii=False)}")
+    lines.append("```")
+    return "\n".join(lines) + "\n"
+
+
+def cmd_new(a):
+    W = str(getattr(a, "workdir", "") or "").strip()
+    child = str(getattr(a, "child", "") or "").strip()
+    out = str(getattr(a, "out", "") or "").strip()
+    if out:
+        target = Path(out).resolve()
+    elif W and child:
+        target = Path(W).resolve() / "subtasks" / child / "02_task.md"
+    else:
+        print("[sop] new 需要 --out <路径> 或 --workdir <W> --child <子id>")
+        return 1
+    if target.exists():
+        print("[sop] 已存在，不覆盖:", target)
+        return 1
+    target.parent.mkdir(parents=True, exist_ok=True)
+    text = build_new_task(
+        getattr(a, "id", "") or child or "",
+        parent=getattr(a, "parent", ""),
+        covers=_csv_arg(getattr(a, "covers", "")),
+        depends_on=_csv_arg(getattr(a, "depends_on", "")),
+        allow=_csv_arg(getattr(a, "allow", "")),
+        required_new_tests=_csv_arg(getattr(a, "tests", "")),
+        no_new_tests_reason=getattr(a, "reason", ""),
+    )
+    target.write_text(text, encoding="utf-8")
+    print("[sop] new task template ->", target)
+    return 0
+
+
 def _child_tasks(W):
     sub = Path(W) / "subtasks"
     if not sub.is_dir():
@@ -1092,12 +1287,18 @@ def main(argv=None):
     g.add_argument("--child-dir", default="")
     g.add_argument("--child", default="")
     p.add_argument("--out", default="")
+    p = sub.add_parser("paper-lint"); p.add_argument("--workdir", required=True); p.add_argument("--out", default="")
+    p = sub.add_parser("new"); p.add_argument("--workdir", default=""); p.add_argument("--child", default="")
+    p.add_argument("--out", default=""); p.add_argument("--id", default=""); p.add_argument("--parent", default="")
+    p.add_argument("--covers", default=""); p.add_argument("--depends-on", dest="depends_on", default="")
+    p.add_argument("--allow", default=""); p.add_argument("--tests", default=""); p.add_argument("--reason", default="")
     a = ap.parse_args(argv)
 
     fn = {"preflight": cmd_preflight, "orig": cmd_orig, "plan": cmd_plan, "child-draft": cmd_child_draft,
           "start": cmd_start, "gate": cmd_gate, "commit": cmd_commit,
           "integrate": cmd_integrate, "status": cmd_status, "confirm": cmd_confirm,
-          "next": cmd_next, "ready": cmd_ready, "exec-prompt": cmd_exec_prompt}[a.cmd]
+          "next": cmd_next, "ready": cmd_ready, "exec-prompt": cmd_exec_prompt,
+          "paper-lint": cmd_paper_lint, "new": cmd_new}[a.cmd]
     return fn(a)
 
 
