@@ -9,3 +9,4 @@
 {"time": "2026-12-21 05:49", "queries": ["调度官 SOP", "硬闸"], "fts_ok": 0, "grep_hits": 1}
 {"time": "2026-12-21 06:08", "queries": ["调度官 SOP", "Round2"], "fts_ok": 0, "grep_hits": 3}
 {"time": "2026-12-21 07:27", "queries": ["调度官 SOP", "边界 规则"], "fts_ok": 1, "grep_hits": 14}
+{"time": "2026-12-22 00:12", "queries": ["判官 提示词", "prompt"], "fts_ok": 1, "grep_hits": 21}
