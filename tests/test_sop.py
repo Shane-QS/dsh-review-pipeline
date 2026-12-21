@@ -95,6 +95,31 @@ def test_preflight_requires_kb(tmp_path):
     assert sop.kb_ok(tmp_path)
 
 
+def test_orig_subcommand_writes_orig(tmp_path):
+    W = tmp_path / "W"
+    W.mkdir()
+    log = tmp_path / "session.v4.jsonl"
+    events = [
+        {"type": "user/message", "data": {"message": {"source": {"kind": "user"}, "content": "FIRST"}}},
+        {"type": "user/message", "data": {"message": {"source": {"kind": "system"}, "content": "IGNORED"}}},
+        {"type": "user/message", "data": {"message": {
+            "source": {"kind": "user"},
+            "content": [{"type": "text", "text": "把 orig 接进流程"}],
+        }}},
+    ]
+    log.write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in events) + "\n", encoding="utf-8")
+    assert sop.main(["orig", "--workdir", str(W), "--session-file", str(log)]) == 0
+    assert (W / "00_orig.txt").read_text(encoding="utf-8") == "把 orig 接进流程"
+    # --out 覆盖默认路径
+    custom = tmp_path / "custom.txt"
+    assert sop.main(["orig", "--workdir", str(W), "--out", str(custom),
+                     "--session-file", str(log)]) == 0
+    assert custom.read_text(encoding="utf-8") == "把 orig 接进流程"
+    # 失败非 0
+    assert sop.main(["orig", "--workdir", str(W),
+                     "--session-file", str(tmp_path / "missing.jsonl")]) != 0
+
+
 def test_commit_tree_hash_before_commit(tmp_path):
     import subprocess
     import sys

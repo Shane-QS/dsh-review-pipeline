@@ -3,6 +3,7 @@
 
 用法（在 dsh-review-pipeline 仓库里跑）：
   python scripts/sop.py preflight --repo R --workdir W
+  python scripts/sop.py orig       --workdir W [--out PATH] [--session-file F]
   python scripts/sop.py plan       --workdir W
   python scripts/sop.py child-draft --workdir W --child T-xxxx-01
   python scripts/sop.py start      --repo R --child-dir D
@@ -300,6 +301,21 @@ def cmd_preflight(a):
     return rc
 
 
+def cmd_orig(a):
+    """写单前自动生成原话文件：调 orig_from_session.py，默认写 W/00_orig.txt。"""
+    W = Path(a.workdir).resolve()
+    out = Path(a.out).resolve() if getattr(a, "out", "") else W / "00_orig.txt"
+    args = [PY, "-X", "utf8", str(SCRIPTS / "orig_from_session.py"), "--out", str(out)]
+    sf = getattr(a, "session_file", "") or ""
+    if sf:
+        args += ["--session-file", sf]
+    rc, o, e = sh(args)
+    text = (o or e or "").strip()
+    if text:
+        print(text)
+    return rc
+
+
 def cmd_plan(a):
     W = Path(a.workdir).resolve()
     rules = ROOT / "docs" / "judge-rules.md"
@@ -535,6 +551,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("preflight"); p.add_argument("--repo", required=True); p.add_argument("--workdir", required=True)
+    p = sub.add_parser("orig"); p.add_argument("--workdir", required=True); p.add_argument("--out", default=""); p.add_argument("--session-file", default="")
     p = sub.add_parser("plan"); p.add_argument("--workdir", required=True); p.add_argument("--repo", default="")
     p = sub.add_parser("child-draft"); p.add_argument("--workdir", required=True); p.add_argument("--child", required=True); p.add_argument("--repo", default="")
     p = sub.add_parser("start"); p.add_argument("--repo", required=True); p.add_argument("--child-dir", required=True)
@@ -545,7 +562,7 @@ def main(argv=None):
     p = sub.add_parser("confirm"); p.add_argument("--workdir", required=True); p.add_argument("--text", required=True); p.add_argument("--challenge", default="")
     a = ap.parse_args(argv)
 
-    fn = {"preflight": cmd_preflight, "plan": cmd_plan, "child-draft": cmd_child_draft,
+    fn = {"preflight": cmd_preflight, "orig": cmd_orig, "plan": cmd_plan, "child-draft": cmd_child_draft,
           "start": cmd_start, "gate": cmd_gate, "commit": cmd_commit,
           "integrate": cmd_integrate, "status": cmd_status, "confirm": cmd_confirm}[a.cmd]
     return fn(a)
