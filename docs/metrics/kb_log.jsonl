@@ -23,3 +23,4 @@
 {"time": "2026-12-22 02:55", "queries": ["沙箱 调度"], "fts_ok": 1, "grep_hits": 1}
 {"time": "2026-12-22 03:35", "queries": ["sandbox tmp rounds paper-lint"], "fts_ok": 0, "grep_hits": 0}
 {"time": "2026-12-22 04:03", "queries": ["沙箱调度 试跑"], "fts_ok": 1, "grep_hits": 1}
+{"time": "2026-12-22 05:24", "queries": ["沙箱调度 试跑"], "fts_ok": 1, "grep_hits": 1}
