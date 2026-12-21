@@ -254,6 +254,45 @@ def clean_metrics(repo):
     return cleaned
 
 
+def frozen_gate_scripts(repo, tid):
+    """从基线 tag dsh/<tid>-before 取 scripts/*.py 冻结副本到临时目录，返回该 scripts 目录。
+
+    返回 None 表示取不到（gate 必须失败关闭，不能退回去跑工作树里的门禁脚本）。
+    临时目录在进程结束时清理。
+    """
+    import atexit
+    import shutil
+    import tarfile
+    import tempfile
+    tmp = Path(tempfile.mkdtemp(prefix="dsh-gate-"))
+    atexit.register(shutil.rmtree, tmp, ignore_errors=True)
+    tar_path = tmp / "scripts.tar"
+    rc, out, err = sh(["git", "-C", str(repo), "archive", "--format=tar",
+                       "--output", str(tar_path), f"dsh/{tid}-before", "scripts"])
+    if rc != 0 or not tar_path.exists():
+        print(f"[sop] 取基线门禁脚本失败 rc={rc}: {(err or out).strip()[:200]}")
+        return None
+    dest = tmp / "scripts"
+    dest.mkdir(parents=True)
+    try:
+        with tarfile.open(tar_path) as tf:
+            for m in tf.getmembers():
+                parts = m.name.replace("\\", "/").split("/")
+                if not m.isfile() or len(parts) != 2 or parts[0] != "scripts" or not parts[1].endswith(".py"):
+                    continue
+                src = tf.extractfile(m)
+                if src is not None:
+                    (dest / parts[1]).write_bytes(src.read())
+    except (OSError, tarfile.TarError) as e:
+        print("[sop] 解冻结门禁脚本失败:", e)
+        return None
+    for need in ("assert.py", "run_with_guard.py"):
+        if not (dest / need).exists():
+            print(f"[sop] 基线 tag 里缺 scripts/{need} —— 拒绝用工作树门禁脚本")
+            return None
+    return dest
+
+
 def commit_ledger(repo, label):
     """判官/round_guard/kb_lookup 会写脏 metrics（tracked）→ 一起单独提交（有脏就加）。"""
     if not repo:
@@ -440,8 +479,21 @@ def cmd_gate(a):
         print("[sop] 还没 assert --start（缺 tag dsh/%s-before）—— 先 start 再改代码" % tid); return 1
     clean_metrics(repo)
     log = D / "04_assert.log"; diff = D / "04_diff.txt"; ctx = D / "05_context.md"
-    rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "assert.py"), "--repo", repo,
-                       "--task", str(D / "02_task.md"), "--log", str(log), "--emit-diff", str(diff)])
+    frozen = frozen_gate_scripts(repo, tid)
+    if not frozen:
+        return 1
+    rc, g_out, g_err = sh([PY, "-X", "utf8", str(frozen / "run_with_guard.py"),
+                           "--log", str(log), "--no-progress", "180", "--hard", "1800",
+                           "--", PY, "-X", "utf8", str(frozen / "assert.py"), "--repo", repo,
+                           "--task", str(D / "02_task.md"), "--log", str(log),
+                           "--emit-diff", str(diff)])
+    try:
+        out = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
+    except OSError:
+        out = ""
+    if not out.strip():
+        out = g_out or ""
+    err = g_err or ""
     if not is_pass(out) or rc != 0:
         print("[sop] assert 没过:\n", (out or err)[-800:])
         _rc_b, _round = bump_round(tid)

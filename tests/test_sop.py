@@ -204,6 +204,10 @@ def test_gate_assert_fail_bumps(tmp_path, monkeypatch, capsys):
         encoding="utf-8")
     sop.state_add(W, "start", "C-1", sop.file_sha(D / "02_task.md"))
     monkeypatch.setattr(sop, "tag_exists", lambda repo, tid: True)
+    frozen = tmp_path / "frozen"; frozen.mkdir()
+    (frozen / "assert.py").write_text("", encoding="utf-8")
+    (frozen / "run_with_guard.py").write_text("", encoding="utf-8")
+    monkeypatch.setattr(sop, "frozen_gate_scripts", lambda repo, tid: frozen)
     seen = []
 
     def fake_sh(args, cwd=None):
@@ -265,6 +269,10 @@ def test_gate_cleans_metrics_before_assert(tmp_path, monkeypatch):
         encoding="utf-8")
     sop.state_add(W, "start", "C-1", sop.file_sha(D / "02_task.md"))
     monkeypatch.setattr(sop, "tag_exists", lambda repo, tid: True)
+    frozen = tmp_path / "frozen"; frozen.mkdir()
+    (frozen / "assert.py").write_text("", encoding="utf-8")
+    (frozen / "run_with_guard.py").write_text("", encoding="utf-8")
+    monkeypatch.setattr(sop, "frozen_gate_scripts", lambda repo, tid: frozen)
 
     real_sh = sop.sh
     seen = []
@@ -515,3 +523,107 @@ def test_stale_draft_rejected_after_relock(tmp_path, monkeypatch, capsys):
     assert sop.cmd_integrate(SimpleNamespace(repo=str(tmp_path / "r"), workdir=str(W))) == 1
     assert "sop plan" in capsys.readouterr().out
     assert not any("assert.py" in x for c in calls for x in c)
+
+
+def _gate_fixture(tmp_path):
+    """门禁前状态齐备的 W/subtasks/C-1（confirm/plan_review/draft/start 都在）。"""
+    W = tmp_path / "W"
+    D = W / "subtasks" / "C-1"
+    D.mkdir(parents=True)
+    (W / "01_parent.md").write_text("p", encoding="utf-8")
+    (W / "01_confirm.txt").write_text(
+        json.dumps({"text": "ok", "parent_sha": sop.file_sha(W / "01_parent.md")}),
+        encoding="utf-8")
+    (W / "03_plan_review.json").write_text(
+        json.dumps({"verdict": "PASS", "_stage": "plan",
+                    "_inputs": {"task_sha": sop.task_sha(W / "01_parent.md")}}),
+        encoding="utf-8")
+    (D / "02_task.md").write_text(
+        '# c\n```toml\nid = "C-1"\nallow = ["a.py"]\n```\n', encoding="utf-8")
+    (D / "03_draft.json").write_text(
+        json.dumps({"verdict": "PASS", "_inputs": {"task_sha": sop.task_sha(D / "02_task.md")}}),
+        encoding="utf-8")
+    sop.state_add(W, "start", "C-1", sop.file_sha(D / "02_task.md"))
+    return W, D
+
+
+def test_gate_runs_frozen_scripts(tmp_path, monkeypatch):
+    """F6：assert 跑基线 tag 里 scripts/*.py 的冻结副本，工作树被改不影响门禁。"""
+    import subprocess
+    from types import SimpleNamespace
+
+    r = tmp_path / "r"; r.mkdir()
+
+    def g(*a):
+        subprocess.run(["git", "-C", str(r)] + list(a), check=True, capture_output=True)
+
+    g("init", "-q"); g("config", "user.email", "t@e"); g("config", "user.name", "t")
+    (r / "scripts").mkdir()
+    (r / "scripts" / "assert.py").write_text("# frozen-assert-v1\n", encoding="utf-8")
+    (r / "scripts" / "chain.py").write_text("# frozen-helper-v1\n", encoding="utf-8")
+    (r / "scripts" / "run_with_guard.py").write_text("# frozen-guard-v1\n", encoding="utf-8")
+    (r / "a.py").write_text("x = 1\n", encoding="utf-8")
+    g("add", "-A"); g("commit", "-q", "-m", "base")
+    g("tag", "dsh/C-1-before")
+    (r / "scripts" / "assert.py").write_text("# tampered-in-worktree\n", encoding="utf-8")
+
+    _W, D = _gate_fixture(tmp_path)
+    real_sh = sop.sh
+    seen = []
+
+    def fake_sh(args, cwd=None):
+        args = [str(x) for x in args]
+        seen.append(args)
+        if args and args[0] == "git":
+            return real_sh(args, cwd=cwd)
+        if any("assert.py" in x for x in args):
+            ap = next(Path(x) for x in args if x.endswith("assert.py"))
+            assert ap.read_text(encoding="utf-8") == "# frozen-assert-v1\n"
+            assert (ap.parent / "chain.py").read_text(encoding="utf-8") == "# frozen-helper-v1\n"
+            assert (ap.parent / "run_with_guard.py").read_text(encoding="utf-8") == "# frozen-guard-v1\n"
+            assert ap.parent != r / "scripts"
+            Path(args[args.index("--log") + 1]).write_text(
+                "[assert] VERDICT: FAIL\n", encoding="utf-8")
+            return 1, "", ""
+        if any("round_guard.py" in x for x in args):
+            return 0, "[guard] C-1 rounds=1", ""
+        return 0, "", ""
+
+    monkeypatch.setattr(sop, "sh", fake_sh)
+    assert sop.cmd_gate(SimpleNamespace(repo=str(r), child_dir=str(D))) == 1
+    assert any(any("assert.py" in x for x in a) for a in seen)
+
+
+def test_gate_runs_assert_under_guard(tmp_path, monkeypatch):
+    """F7：gate 的 assert 调用走 run_with_guard.py（--log + 无进展/硬超时参数）。"""
+    from types import SimpleNamespace
+
+    _W, D = _gate_fixture(tmp_path)
+    frozen = tmp_path / "frozen"; frozen.mkdir()
+    (frozen / "assert.py").write_text("# assert\n", encoding="utf-8")
+    (frozen / "run_with_guard.py").write_text("# guard\n", encoding="utf-8")
+    monkeypatch.setattr(sop, "frozen_gate_scripts", lambda repo, tid: frozen)
+    monkeypatch.setattr(sop, "tag_exists", lambda repo, tid: True)
+    seen = []
+
+    def fake_sh(args, cwd=None):
+        args = [str(x) for x in args]
+        seen.append(args)
+        if any("assert.py" in x for x in args):
+            Path(args[args.index("--log") + 1]).write_text(
+                "[assert] VERDICT: FAIL\n", encoding="utf-8")
+            return 1, "", ""
+        if any("round_guard.py" in x for x in args):
+            return 0, "[guard] C-1 rounds=1", ""
+        return 0, "", ""
+
+    monkeypatch.setattr(sop, "sh", fake_sh)
+    assert sop.cmd_gate(SimpleNamespace(repo=str(tmp_path / "r"), child_dir=str(D))) == 1
+    call = next(a for a in seen if any("assert.py" in x for x in a))
+    guard = [x for x in call if x.endswith("run_with_guard.py")]
+    assert guard and Path(guard[0]) == frozen / "run_with_guard.py"
+    assert "--no-progress" in call and "--hard" in call
+    assert call[call.index("--log") + 1] == str(D / "04_assert.log")
+    after = call[call.index("--") + 1:]
+    assert after[0] == sys.executable
+    assert any(x.endswith("assert.py") for x in after)
