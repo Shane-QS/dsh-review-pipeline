@@ -55,3 +55,13 @@ def test_load_task_bad_allow(tmp_path):
     except SystemExit:
         return
     raise AssertionError("expected SystemExit")
+
+
+def test_golden_latest_auto_allowed():
+    assert a.is_auto_allowed("docs/golden/latest.json")
+    assert a.is_auto_allowed("DOCS\\GOLDEN\\LATEST.JSON")
+    assert not a.is_auto_allowed("docs/golden/judge-golden.json")
+    files = ["scripts/assert.py", "docs/golden/latest.json", "README.md"]
+    assert a.out_of_scope_violations(files, ["scripts/assert.py"]) == ["README.md"]
+    # 只免越权，不是工具 metrics：仍计入 changed / 提交
+    assert not a.is_tool_metric("docs/golden/latest.json")

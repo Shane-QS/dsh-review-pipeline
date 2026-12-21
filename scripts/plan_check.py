@@ -166,8 +166,8 @@ def main(argv=None):
     pallow = pd.get("allow") or []
     if not pallow:
         problems.append("父任务单没有 allow")
-    if not (pd.get("required_new_tests") or []):
-        warnings.append("父任务单没有 required_new_tests（集成测试）—— 集成验证无从证明")
+    if not (pd.get("required_new_tests") or []) and not str(pd.get("no_new_tests_reason", "")).strip():
+        problems.append("父任务单没有 required_new_tests（集成测试）也没有 no_new_tests_reason —— 集成验证无从证明")
 
     # backlog：父单声明 claims/deferred 时，OPEN 项必须全部被认领或明确延后
     backlog_open, backlog_unclaimed = [], []

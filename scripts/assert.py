@@ -9,6 +9,7 @@
 退出码：0 = PASS ｜ 1 = FAIL ｜ 2 = PASS_WITH_SKIP（有 SKIP，门禁不放行）
 检查：
   1 out_of_scope  改动文件 ⊆ allow（**allow 为空 = FAIL**，不放行）
+                  docs/golden/latest.json 自动放行越权检查，但仍计入 changed/提交
   2 max_lines     改动文件 ≤ max_lines
   3 ruff          ruff check（没装 → SKIP）
   4 pytest        全绿
@@ -38,9 +39,16 @@ JUNK = ("__pycache__/", ".pytest_cache/", ".ruff_cache/")
 # 流水线工具自己写的 metrics：不算执行器改动（不计越权/行数/密钥扫描）
 TOOL_METRICS = ("docs/metrics/ledger.jsonl", "docs/metrics/rounds.json", "docs/metrics/kb_log.jsonl")
 
+# 自动放行越权检查的文件（仍计入 changed / 行数 / 密钥扫描 / 提交）
+AUTO_ALLOW = ("docs/golden/latest.json",)
+
 
 def is_tool_metric(p):
     return str(p).replace("\\", "/").lower() in TOOL_METRICS
+
+
+def is_auto_allowed(p):
+    return str(p).replace("\\", "/").lower() in AUTO_ALLOW
 
 
 PY = sys.executable          # main() 里按任务单 python 字段覆盖
@@ -108,6 +116,11 @@ def allow_match(f, allow):
         if any(ch in p for ch in "*?[") and fnmatch.fnmatch(f, p):
             return True
     return False
+
+
+def out_of_scope_violations(files, allow):
+    """越权列表：不在 allow 且不在自动放行清单。文件本身仍留在 changed 里。"""
+    return sorted(f for f in files if not allow_match(f, allow) and not is_auto_allowed(f))
 
 
 def ignored_files(repo):
@@ -562,7 +575,7 @@ def main(argv=None):
     if not allow:
         res["checks"]["out_of_scope"] = {"ok": False, "detail": "allow 为空 → FAIL（不放行）"}
     else:
-        viol = sorted(f for f in all_changed if not allow_match(f, allow))
+        viol = out_of_scope_violations(all_changed, allow)
         res["checks"]["out_of_scope"] = {"ok": not viol, "allow": allow, "violating": viol}
     _cur_ign = ignored_snapshot(repo)
     _base_ign = (st or {}).get("ignored")

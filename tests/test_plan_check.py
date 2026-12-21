@@ -177,3 +177,14 @@ def test_backlog_open_requires_claim(tmp_path):
     rc, res = _run(tmp_path, parent, [C1, C2], backlog=backlog)
     assert rc == 0 and res["ok"] is True
     assert res["backlog_unclaimed"] == []
+
+
+def test_parent_requires_tests_or_reason(tmp_path):
+    parent = PARENT.replace('required_new_tests = ["tests/test_calc.py::test_sub"]\n', "")
+    rc, res = _run(tmp_path, parent, [C1, C2])
+    assert rc == 1
+    assert any("required_new_tests" in x or "no_new_tests_reason" in x for x in res["problems"])
+
+    with_reason = parent.replace('allow = ', 'no_new_tests_reason = "父单只拆分不改代码"\nallow = ')
+    rc, res = _run(tmp_path, with_reason, [C1, C2])
+    assert rc == 0 and res["ok"]
