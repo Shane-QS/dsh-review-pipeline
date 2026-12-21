@@ -212,6 +212,31 @@ def state_load(repo, tid):
     return None
 
 
+def task_workdir(task_path):
+    """由 task 路径推工件根 W：子单 W/subtasks/<tid>/02_task.md → 上三级；父单 W/01_parent.md → 上一级。"""
+    p = Path(task_path).resolve()
+    if p.parent.parent.name.lower() == "subtasks":
+        return p.parent.parent.parent
+    return p.parent
+
+
+def sync_sop_start(task_path, tid, sha):
+    """--relock 后补一条 sop state 的 start 记录，免得调度官手工补。失败返回 False。"""
+    import datetime
+    try:
+        W = task_workdir(task_path)
+        p = W / ".sop" / "state.jsonl"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        rec = {"ts": datetime.datetime.now().isoformat(timespec="seconds"), "cmd": "start",
+               "tid": tid, "task_sha": sha, "ok": True, "relock": True}
+        with p.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        return True
+    except OSError as e:
+        print("[assert] 同步 sop state 失败:", e)
+        return False
+
+
 def status_files(repo):
     """ porcelain -z，返回 (changed tracked, untracked)。"""
     rc, out, _ = cmd(["git", "-C", str(repo), "status", "--porcelain", "-uall", "-z"])
@@ -507,6 +532,8 @@ def main(argv=None):
         st0["task_sha"] = hashlib.sha256(Path(a.task).read_bytes()).hexdigest()
         sf = state_file(repo, tid); sf.parent.mkdir(parents=True, exist_ok=True)
         sf.write_text(json.dumps(st0, ensure_ascii=False), encoding="utf-8")
+        if not sync_sop_start(a.task, tid, st0["task_sha"]):
+            return 1
         print("[assert] relock 完成（新 task_sha）"); return 0
 
     if a.start:

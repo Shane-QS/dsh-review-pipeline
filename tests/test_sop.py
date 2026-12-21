@@ -316,3 +316,42 @@ def test_child_draft_passes_parent_and_rules(tmp_path, monkeypatch):
     assert argv[argv.index("--parent") + 1] == str(parent.resolve())
     assert "--rules" in argv
     assert argv[argv.index("--rules") + 1] == str((ROOT / "docs" / "judge-rules.md").resolve())
+
+
+def test_relock_syncs_state(tmp_path, monkeypatch):
+    import hashlib
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("dsh_assert_relock", ROOT / "scripts" / "assert.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.setenv("DSH_STATE_DIR", str(tmp_path / "state"))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    W = tmp_path / "W"
+    D = W / "subtasks" / "C-1"
+    D.mkdir(parents=True)
+    task = D / "02_task.md"
+    task.write_text('# c\n```toml\nid = "C-1"\nallow = ["a.py"]\n```\n', encoding="utf-8")
+    sf = mod.state_file(repo, "C-1")
+    sf.parent.mkdir(parents=True, exist_ok=True)
+    sf.write_text(json.dumps({"task": "C-1", "head": "base123", "task_sha": "old"}), encoding="utf-8")
+    sha = hashlib.sha256(task.read_bytes()).hexdigest()
+    assert mod.main(["--repo", str(repo), "--task", str(task), "--relock"]) == 0
+    assert json.loads(sf.read_text(encoding="utf-8"))["task_sha"] == sha
+    rows = [json.loads(l) for l in (W / ".sop" / "state.jsonl").read_text(
+        encoding="utf-8").splitlines() if l.strip()]
+    rec = rows[-1]
+    assert rec["cmd"] == "start" and rec["tid"] == "C-1"
+    assert rec["task_sha"] == sha and rec["relock"] is True and rec["ok"] is True
+    assert sop.state_has(W, "start", "C-1", sha)
+    # 父单：W = task 上一级
+    W2 = tmp_path / "W2"
+    W2.mkdir()
+    ptask = W2 / "01_parent.md"
+    ptask.write_text('# p\n```toml\nid = "P-1"\nallow = ["a.py"]\n```\n', encoding="utf-8")
+    sf2 = mod.state_file(repo, "P-1")
+    sf2.parent.mkdir(parents=True, exist_ok=True)
+    sf2.write_text(json.dumps({"task": "P-1", "head": "base123"}), encoding="utf-8")
+    psha = hashlib.sha256(ptask.read_bytes()).hexdigest()
+    assert mod.main(["--repo", str(repo), "--task", str(ptask), "--relock"]) == 0
+    assert sop.state_has(W2, "start", "P-1", psha)
