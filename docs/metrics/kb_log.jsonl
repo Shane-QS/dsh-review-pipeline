@@ -17,3 +17,4 @@
 {"time": "2026-12-22 00:47", "queries": ["TREE_HASH metrics", "tree_hash"], "fts_ok": 1, "grep_hits": 0}
 {"time": "2026-12-22 00:50", "queries": ["原话 orig_from_session"], "fts_ok": 1, "grep_hits": 1}
 {"time": "2026-12-22 00:54", "queries": ["改单 relock 重审 task_sha"], "fts_ok": 0, "grep_hits": 0}
+{"time": "2026-12-22 01:03", "queries": ["judge_batch 集成 stage"], "fts_ok": 1, "grep_hits": 1}
