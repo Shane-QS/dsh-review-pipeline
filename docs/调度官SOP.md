@@ -4,40 +4,33 @@
 
 ## 0. 开工前（父单）
 - [ ] `git status --short` 必须是空（脏了先处理：metrics 三表交给 `sop commit` 的 `commit_ledger` 提交；其它清掉）
-- [ ] 写 `00_orig.txt`（主人原话，逐字）
-- [ ] `kb_lookup.py` 查库 → `00_kb.md`（写父单前必做；不做的话 flow_check 会 WARN）
+- [ ] `python scripts/sop.py orig --workdir W` 写 `00_orig.txt`（主人原话，逐字；也可手写）
+- [ ] `kb_lookup.py` 查库 → `00_kb.md`（写父单前必做；不做的话 flow_check 会 FAIL）
 - [ ] 写 `01_parent.md`：acceptance A1..An、父 allow、required_new_tests
 - [ ] 写子单（`subtasks/<子id>/02_task.md`）：covers / depends_on / allow / required_new_tests
 - [ ] 检查 allow：**父 allow 要能盖住所有子单允许的文件**（包括会顺手改的脚本、golden 文件、ledger）
-- [ ] `plan_check.py --parent ... --children "<subtasks>/*/02_task.md" --out 03_split.json`
-- [ ] `judge.py --stage draft --task 01_parent.md --orig 00_orig.txt --rules docs/judge-rules.md` → `03_parent_draft.json`
-- [ ] `judge.py --stage plan --task 01_parent.md --children ...` → `03_plan_review.json`
-- [ ] **用户确认一次**
+- [ ] `python scripts/sop.py preflight --repo R --workdir W` → 干净树 + `00_orig.txt` / `01_parent.md` / `00_kb.md` + `plan_check.py`（写 `03_split.json`）
+- [ ] `python scripts/sop.py plan --workdir W` → 父单审单 `03_parent_draft.json` + 拆单判官 `03_plan_review.json`
+- [ ] 在真终端 **用户确认一次**：`python scripts/sop.py confirm --workdir W --text "<主人确认原话>" --challenge <父单 sha 前 6 位>`
 
 ## 1. 父单基线
-- [ ] `assert.py --repo R --task 01_parent.md --start`（在改任何代码之前）
+- [ ] `assert.py --repo R --task 01_parent.md --start`（在改任何代码之前；sop 暂无父单 start 子命令）
 
 ## 2. 每个子单
 - [ ] 写 `01_orig.txt`（子单原话片段）
-- [ ] `judge.py --stage draft` → `03_draft.json`
-- [ ] `assert.py --task <sub.md> --start`  ← **必须先于任何改动**
-- [ ] 执行器改代码（只在 allow 内）
-- [ ] `assert.py --task <sub.md> --log 04_assert.log --emit-diff 04_diff.txt`
-- [ ] `review_pack.py ... --out 05_context.md`
-- [ ] `judge.py --stage review --task ... --diff ... --assert-log ... --context ...` → `05_review.json`
+- [ ] `python scripts/sop.py child-draft --workdir W --child <子id>` → `03_draft.json`
+- [ ] `python scripts/sop.py start --repo R --child-dir W\subtasks\<子id>`  ← **必须先于任何改动**
+- [ ] 执行器（`cross_session_spawn` 新会话）照 `02_task.md` 改代码（只在 allow 内）并回信
+- [ ] `python scripts/sop.py gate --repo R --child-dir W\subtasks\<子id>` → assert + review_pack + 复核（`04_assert.log` / `04_diff.txt` / `05_context.md` / `05_review.json`）
 - [ ] 判官 PASS 后：
-  - [ ] `git add` 只加 allow 内的文件 → commit
-  - [ ] `tree_hash.py --repo . --expect <TREE_HASH> --head` 核对
-  - [ ] metrics 三表（`ledger.jsonl` / `rounds.json` / `kb_log.jsonl`）不算子单改动；`commit_ledger` 有脏就一起提交
+  - [ ] `python scripts/sop.py commit --repo R --child-dir W\subtasks\<子id>`（allow 内 add/commit + 树哈希核对 + ledger 一起提交）
 - [ ] FLAG / assert FAIL → 换模型 Round2（回滚）；JUDGE_ERROR → 停，报人
 
 ## 3. 收尾（集成）
 - [ ] 父 allow 要包含：**所有子单 allow 的并集 + docs/golden/* + docs/metrics/ledger.jsonl**
-- [ ] 如有新增/漏项：改任务单 → `assert.py --task ... --relock` → 重跑 plan_check
-- [ ] `assert.py --task 01_parent.md --log integration/04_assert.log --emit-diff integration/04_diff.txt`
-- [ ] 写覆盖表 `integration/05_coverage.md`
-- [ ] `judge.py --stage integration --task 01_parent.md --diff ... --assert-log ... --context ...` → `integration/05_review.json`
-- [ ] `flow_check.py --tid <parent> --parent --dir <工件目录>`
+- [ ] 如有新增/漏项：改任务单 → `assert.py --task ... --relock` → 重跑 `sop.py preflight` / `sop.py plan` / 重新确认
+- [ ] `python scripts/sop.py integrate --repo R --workdir W` → 父 assert + 覆盖表 + 集成判官 + `flow_check.py --parent`
+- [ ] `python scripts/sop.py status --workdir W`
 
 ## 4. 判官/配置纪律（这几条踩过）
 - **判官输出混日志**：`[judge:stage] stop=...` 会先打一行；保存成 JSON 文件时只保留 `{...}` 那个对象（或先重定向到 .txt 再提取）→ 否则 flow_check 判"不是合法 JSON"
@@ -55,8 +48,10 @@
 ## 怎么跑（`scripts/sop.py` 把上面的固定步骤写成代码）
 
 ```powershell
+python scripts/sop.py orig        --workdir W                 # 从会话写 00_orig.txt
 python scripts/sop.py preflight   --repo R --workdir W        # 干净树检查 + plan_check
 python scripts/sop.py plan        --workdir W                 # 父单审单 + 拆单判官
+python scripts/sop.py confirm     --workdir W --text "..." --challenge <sha6>  # 真终端确认
 python scripts/sop.py child-draft --workdir W --child C       # 子单审单
 python scripts/sop.py start       --repo R --child-dir W\subtasks\C   # assert --start
 #   （执行器 = cross_session_spawn 新会话，照 02_task.md + allow 改代码，回信）
@@ -76,10 +71,10 @@ python scripts/sop.py status      --workdir W
 - **执行器**（新会话）派活时必须带：子单 `02_task.md` 的绝对路径（+ 同目录 `01_orig.txt`、父单路径）；allow 文件清单；验证命令（`python -m pytest tests -q`）。
 - 执行器只照 `02_task.md` 改 allow 内的文件；**不改任务单、不 commit、不跑 gate/judge**；改完跑测试，用 `cross_session_reply` 回信：改了哪些文件 + pytest 结果。
 - **执行器回信后调度官才跑 `sop gate`**（assert + review_pack + 复核判官）；FLAG 走 Round2、JUDGE_ERROR 停机报人，规则不变。
-- `sop start` 成功后自动调 `round_guard.py --task <tid> --begin`，并写 ledger：`kind="executor", stage="start", task=<tid>, model=$DSH_EXECUTOR_MODEL`（缺省 `deepseek/deepseek-v4.1-flash-1214`）。
+- `sop start` 成功后自动调 `round_guard.py --task <tid> --begin`，并写 ledger：`kind="executor", stage="start", task=<tid>, model=$DSH_EXECUTOR_MODEL`（缺省值以 `scripts/sop.py` 的 `EXECUTOR_MODEL_DEFAULT` 为准）。
 - `assert.py` 的 state 移出仓库：`DSH_STATE_DIR` 或 `%LOCALAPPDATA%\dsh-review-pipeline\assert_state\<repo-name>-<hash>\<tid>.json`（执行器在仓库里找不到/删不掉门禁 state）；新路径找不到时回退旧路径 `<repo>/_probe/assert_state/<repo-name>-<hash>/<tid>.json`（迁移契约 §27）。
 - `sop gate` 遇到 assert FAIL（非 PASS 或 rc!=0）时自动 `round_guard.py --task <tid> --bump`，打印“进入 Round2：换模型 + 失败日志 + 回滚基线”，并在 `.sop/state.jsonl` 记一条 `round`。
-- `sop integrate` 生成 context（`integration/05_coverage.md`）时，除覆盖表外追加 `00_orig.txt`（如有）与 W 下 `*.md` 交付物（`00_kb.md`、`sched_errors.md` 等，排除 `01_parent.md`）的内容；`review_pack.py` 同样追加 `00_orig.txt`（如有）。
+- `sop integrate` 生成 context（`integration/05_coverage.md`）时，除覆盖表外追加 `00_orig.txt`（如有）与 W 下 `*.md` 交付物（`00_kb.md`、`sched_errors.md` 等，排除 `01_parent.md`）的内容；`review_pack.py` 同样追加 `00_orig.txt`（如有）。这些是附加上下文，不改变「`--orig` 只给审单」的主输入分工。
 ## 25. golden 最小 smoke（2026-12-21 主人定）
 
 - goldset = **8 题**：D1 D2（审单）· R2 R6（复核）· P1 P2（拆单）· I1 I4（集成）——每个判官 1 PASS + 1 FLAG
@@ -88,7 +83,7 @@ python scripts/sop.py status      --workdir W
 - 其余历史题不再维护
 ### 两道硬闸（2026-12-21 写进代码）
 
-- **用户确认**：`python scripts/sop.py confirm --workdir W --text "主人确认的原话"` → 写 `W\01_confirm.txt`
+- **用户确认**：`python scripts/sop.py confirm --workdir W --text "主人确认的原话" --challenge <父单 sha 前 6 位>` → 写 `W\01_confirm.txt`
   `start / gate / commit / integrate` 都先查这个文件；没有（或空）→ 拒绝，提示先让主人确认
 - **先 start 再改代码**：`gate / commit` 检查 `refs/tags/dsh/<子单id>-before` 是否存在（`assert --start` 建的）；没有 → 拒绝
 
@@ -109,11 +104,14 @@ python scripts/sop.py status      --workdir W
 
 ### 28.2 Round 定义 + 执行器模型（A3）
 - **一次 fail = 一轮**：assert FAIL / PASS_WITH_SKIP 或复核判官 FLAG 都算；**同模型返工也算一轮**；上限 **2 轮**（超了熔断报主人）。
-- 执行器模型固定：**Round1 = `cross_session_spawn`（deepseek 执行器）**；**Round2 = codex GPT 6.1 Terra**；`claude -p` 只用于咨询，不进流水线、不当执行器。
+- 执行器：**Round1 = `cross_session_spawn` 执行器子会话**；**Round2 = codex GPT 6.1 Terra**；`claude -p` 只用于咨询，不进流水线、不当执行器。
 
-### 28.3 判官看什么（A4）
-- 审单：原话 + 任务单（+ backlog 的 OPEN 项）。
-- 复核：原话 + 任务单 + backlog(OPEN) + 完整 diff + assert log；**Round2 再加失败日志 + 一句纠偏**。
+### 28.3 判官看什么（A4，按判官分列）
+- 审单（draft）：原话 + 任务单（+ backlog 的 OPEN 项；可选父任务单、硬规则清单）。
+- 复核（review）：定稿任务单 + 完整 diff + assert log（可选 `review_pack.py` 上下文包）；**Round2 再加失败日志 + 一句纠偏**。
+- 拆单（plan）：父任务单 + 子任务单。
+- 集成（integration）：父任务单 + 合并 diff + 集成 assert log（可选覆盖表/交接摘要上下文包）。
+- **原话只给审单**：`--orig` 仅在 `draft` 阶段使用；其余阶段的附加上下文走 `--context`。
 - 判官不检索 KB；KB 命中不能当 FLAG 证据。
 
 ### 28.4 确认入口（A6）

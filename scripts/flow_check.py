@@ -51,6 +51,14 @@ def _task_sha(p):
         return ""
 
 
+def _file_sha(p):
+    """原话文件 sha，与 judge.inputs_of 的 orig_sha 同口径（原始字节）。"""
+    try:
+        return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
 def _verdict_pass(p):
     try:
         return json.loads(_read(p)).get("verdict") == "PASS"
@@ -115,8 +123,10 @@ def check_single(d, fast=False, ledger_path=None):
 
     if not fast:
         p = need("01_orig.txt", "主人原话")
+        orig_sha = ""
         if p:
             ok_list.append("01_orig.txt")
+            orig_sha = _file_sha(p)
         for fn, stg in (("03_draft.json", "draft"), ("05_review.json", "review")):
             p = need(fn, "判官输出")
             if not p:
@@ -135,6 +145,8 @@ def check_single(d, fast=False, ledger_path=None):
                 ok_list.append(fn)
             if (obj.get("_inputs") or {}).get("task_sha") != tsha:
                 missing.append(f"{fn}._inputs.task_sha 与 02_task 不符/缺失")
+            if fn == "03_draft.json" and orig_sha and (obj.get("_inputs") or {}).get("orig_sha") != orig_sha:
+                missing.append(f"{fn}._inputs.orig_sha 与 01_orig 不符/缺失")
             if ledger_path and not _out_sha_ok(obj, ledger_path):
                 missing.append(f"{fn} 在 ledger 里没有同 out_sha 的记录")
 
@@ -165,6 +177,7 @@ def check_parent(d, ledger_path=None):
         if p:
             ok_list.append(rel)
     parent_sha = _task_sha(d / "01_parent.md")
+    parent_orig_sha = _file_sha(d / "00_orig.txt")
 
     p = need("03_split.json", "拆单机器检查")
     if p:
@@ -191,6 +204,8 @@ def check_parent(d, ledger_path=None):
             missing.append("03_plan_review.json 的 verdict 不是 PASS")
         if not isinstance(pobj, dict) or (pobj.get("_inputs") or {}).get("task_sha") != parent_sha:
             missing.append("03_plan_review.json._inputs.task_sha 与 01_parent 不符/缺失")
+        if parent_orig_sha and (not isinstance(pobj, dict) or (pobj.get("_inputs") or {}).get("orig_sha") != parent_orig_sha):
+            missing.append("03_plan_review.json._inputs.orig_sha 与 00_orig 不符/缺失")
 
     subs_dir = d / "subtasks"
     subs = sorted(x for x in subs_dir.glob("*") if x.is_dir()) if subs_dir.is_dir() else []
