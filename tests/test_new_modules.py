@@ -145,3 +145,21 @@ def test_judge_inputs_of(tmp_path):
     a = SimpleNamespace(model="m", diff=None, assert_log=None, orig=str(o))
     d = judge.inputs_of(a, "task")
     assert d["model"] == "m" and "task_sha" in d and "orig_sha" in d
+
+
+def test_draft_parent_input():
+    import re
+
+    import judge
+    no_parent = judge.draft_input("原话片段", "任务单正文")
+    assert "【父任务单】" not in no_parent
+    assert "【主人原话】" in no_parent and "【任务单】" in no_parent
+
+    user = judge.draft_input("原话片段", "任务单正文", parent="父任务单正文")
+    assert "【父任务单】" in user
+    m = re.search(r"【父任务单】\n<<<(PARENT-[0-9a-f]{12})>>>\n父任务单正文\n<<<END-\1>>>", user)
+    assert m, user
+    assert "父任务单正文" in user
+    # 原话仍是原样片段，父单块不替换原话块
+    assert "原话片段" in user
+    assert user.index("【主人原话】") < user.index("【任务单】") < user.index("【父任务单】")

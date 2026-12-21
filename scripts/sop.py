@@ -297,8 +297,15 @@ def cmd_child_draft(a):
     W = Path(a.workdir).resolve(); D = W / "subtasks" / a.child
     if not (D / "01_orig.txt").exists():
         print("[sop] 缺", D / "01_orig.txt"); return 1
-    rc, obj = judge_json(["--stage", "draft", "--task", str(D / "02_task.md"),
-                          "--orig", str(D / "01_orig.txt")], D / "03_draft.json")
+    args = ["--stage", "draft", "--task", str(D / "02_task.md"),
+            "--orig", str(D / "01_orig.txt")]
+    parent = W / "01_parent.md"
+    if parent.exists():
+        args += ["--parent", str(parent)]
+    rules = ROOT / "docs" / "judge-rules.md"
+    if rules.exists():
+        args += ["--rules", str(rules)]
+    rc, obj = judge_json(args, D / "03_draft.json")
     print("[sop] child draft:", a.child, (obj or {}).get("verdict"))
     commit_ledger(getattr(a, "repo", ""), a.child)
     return 0 if (obj or {}).get("verdict") == "PASS" else 1
