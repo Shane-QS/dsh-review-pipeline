@@ -853,7 +853,7 @@ def _paper_fixture(tmp_path):
     W = tmp_path / "W"
     D = W / "subtasks" / "C-1"
     D.mkdir(parents=True)
-    (W / "01_orig.txt").write_text("你先把你修好", encoding="utf-8")
+    (W / "00_orig.txt").write_text("你先把你修好", encoding="utf-8")
     (W / "01_parent.md").write_text(
         '# 父任务单 P-1\n\n## 原话（逐字）\n> 你先把你修好\n\n'
         '```toml\nid = "P-1"\nallow = ["scripts/a.py", "tests/test_a.py"]\n'

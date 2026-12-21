@@ -867,11 +867,11 @@ def paper_lint(W):
     W = Path(W)
     problems = []
     try:
-        orig = (W / "01_orig.txt").read_text(encoding="utf-8", errors="replace").strip()
+        orig = (W / "00_orig.txt").read_text(encoding="utf-8", errors="replace").strip()
     except OSError:
         orig = ""
     if not orig:
-        problems.append("缺 01_orig.txt（主人原话）")
+        problems.append("缺 00_orig.txt（主人原话）")
     try:
         parent_txt = (W / "01_parent.md").read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -880,7 +880,7 @@ def paper_lint(W):
     if not has_parent:
         problems.append("缺 01_parent.md（父任务单）")
     elif orig and orig not in parent_txt:
-        problems.append(f"01_parent.md 没有逐字引用原话（01_orig.txt）：{orig[:60]!r}")
+        problems.append(f"01_parent.md 没有逐字引用原话（00_orig.txt）：{orig[:60]!r}")
     pd = load_toml(W / "01_parent.md") if has_parent else {}
     if has_parent and not pd:
         problems.append("父任务单缺 ```toml 块")
