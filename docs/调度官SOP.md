@@ -74,7 +74,7 @@ python scripts/sop.py status      --workdir W
 - `sop start` 成功后自动调 `round_guard.py --task <tid> --begin`，并写 ledger：`kind="executor", stage="start", task=<tid>, model=$DSH_EXECUTOR_MODEL`（缺省值以 `scripts/sop.py` 的 `EXECUTOR_MODEL_DEFAULT` 为准）。
 - `assert.py` 的 state 移出仓库：`DSH_STATE_DIR` 或 `%LOCALAPPDATA%\dsh-review-pipeline\assert_state\<repo-name>-<hash>\<tid>.json`（执行器在仓库里找不到/删不掉门禁 state）；新路径找不到时回退旧路径 `<repo>/_probe/assert_state/<repo-name>-<hash>/<tid>.json`（迁移契约 §27）。
 - `sop gate` 遇到 assert FAIL（非 PASS 或 rc!=0）时自动 `round_guard.py --task <tid> --bump`，打印“进入 Round2：换模型 + 失败日志 + 回滚基线”，并在 `.sop/state.jsonl` 记一条 `round`。
-- `sop integrate` 生成 context（`integration/05_coverage.md`）时，除覆盖表外追加 `00_orig.txt`（如有）与 W 下 `*.md` 交付物（`00_kb.md`、`sched_errors.md` 等，排除 `01_parent.md`）的内容；`review_pack.py` 同样追加 `00_orig.txt`（如有）。这些是附加上下文，不改变「`--orig` 只给审单」的主输入分工。
+- `sop integrate` 生成 context（`integration/05_coverage.md`）时，除覆盖表外追加 `00_orig.txt`（如有）与 W 下 `*.md` 交付物（`00_kb.md`、`sched_errors.md` 等，排除 `01_parent.md`）的内容；`review_pack.py` 同样追加 `00_orig.txt`（如有）。这些是附加上下文；`--orig` 的主输入分工不变：draft 必需（原话进 prompt）；plan 也传 `--orig` 但只用于 `_inputs.orig_sha` 指纹，原话不进 plan 的 prompt；review/integration 不传 `--orig`。
 ## 25. golden 最小 smoke（2026-12-21 主人定）
 
 - goldset = **8 题**：D1 D2（审单）· R2 R6（复核）· P1 P2（拆单）· I1 I4（集成）——每个判官 1 PASS + 1 FLAG
@@ -107,11 +107,11 @@ python scripts/sop.py status      --workdir W
 - 执行器：**Round1 = `cross_session_spawn` 执行器子会话**；**Round2 = codex GPT 6.1 Terra**；`claude -p` 只用于咨询，不进流水线、不当执行器。
 
 ### 28.3 判官看什么（A4，按判官分列）
-- 审单（draft）：原话 + 任务单（+ backlog 的 OPEN 项；可选父任务单、硬规则清单）。
+- 审单（draft）：原话 + 任务单（必需 `--orig`，原话进 prompt；+ backlog 的 OPEN 项；可选父任务单、硬规则清单）。
 - 复核（review）：定稿任务单 + 完整 diff + assert log（可选 `review_pack.py` 上下文包）；**Round2 再加失败日志 + 一句纠偏**。
-- 拆单（plan）：父任务单 + 子任务单。
+- 拆单（plan）：父任务单 + 子任务单（也传 `--orig`，但只用于 `_inputs.orig_sha` 指纹；原话不放进 plan 的 prompt）。
 - 集成（integration）：父任务单 + 合并 diff + 集成 assert log（可选覆盖表/交接摘要上下文包）。
-- **原话只给审单**：`--orig` 仅在 `draft` 阶段使用；其余阶段的附加上下文走 `--context`。
+- **`--orig` 的用法**：`--orig` 在 `draft` 必需（原话进 prompt）；`plan` 也传但只用于 `_inputs.orig_sha` 指纹，原话不进 plan 的 prompt；其余阶段的附加上下文走 `--context`。
 - 判官不检索 KB；KB 命中不能当 FLAG 证据。
 
 ### 28.4 确认入口（A6）
