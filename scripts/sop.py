@@ -720,7 +720,11 @@ def cmd_commit(a):
     if mode == "prepare":
         return commit_prepare(a)
     if mode == "apply":
-        return commit_apply(a)
+        rc = commit_apply(a)
+        if rc == 0:
+            D = Path(a.child_dir).resolve()
+            state_add(D.parent.parent, "commit", _commit_tid(D), file_sha(D / "02_task.md"))
+        return rc
     rc = commit_prepare(a)
     if rc != 0:
         return rc
@@ -811,9 +815,9 @@ def cmd_integrate(a):
         return 3
     rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "flow_check.py"), "--tid", parent,
                        "--parent", "--dir", str(W), "--repo", repo])
-    commit_ledger(repo, "integration")
     print(out or err)
     if rc == 0:
+        commit_ledger(repo, "integration")
         state_add(W, "integrate", parent, file_sha(W / "01_parent.md"))
     return rc
 

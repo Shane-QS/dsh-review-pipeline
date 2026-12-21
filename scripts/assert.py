@@ -66,7 +66,7 @@ def _clean_env():
     ev = dict(os.environ)
     for k in list(ev):
         ku = k.upper()
-        if ku.startswith("OPENROUTER_") or ku in _SENSITIVE_ENV_NAMES:
+        if ku.startswith("OPENROUTER_") or ku in _SENSITIVE_ENV_NAMES or ku in ("DSH_STATE_DIR", "DSH_LEDGER"):
             ev.pop(k, None)
     return ev
 

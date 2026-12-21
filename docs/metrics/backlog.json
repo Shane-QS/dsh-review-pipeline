@@ -27,12 +27,12 @@
  {
   "id": "F6",
   "title": "自托管时门禁会被被审代码改掉（门禁直接跑工作树脚本）",
-  "status": "OPEN"
+  "status": "CLOSED"
  },
  {
   "id": "F7",
   "title": "熔断和 Round2 只写在文档里（sop 不调 round_guard/isolate/run_with_guard）",
-  "status": "OPEN"
+  "status": "CLOSED"
  },
  {
   "id": "F8",
@@ -47,6 +47,6 @@
  {
   "id": "F10",
   "title": "文档自相矛盾（README/规则里 golden、熔断轮数口径不一致）",
-  "status": "OPEN"
+  "status": "CLOSED"
  }
 ]

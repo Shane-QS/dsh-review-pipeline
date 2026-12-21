@@ -187,13 +187,11 @@ def test_commit_prepare_apply(tmp_path):
                     out[str(p.relative_to(tmp_path))] = p.read_bytes()
         return out
 
-    # apply：只 git add/commit，运行目录一个字节都不动
-    before = snapshot()
+    # apply：git add/commit + 记 state commit（运行目录 .sop 会多一条记录）
     assert sop.main(["commit", "--apply", "--repo", str(r), "--child-dir", str(D)]) == 0
-    assert snapshot() == before
     assert g("rev-parse", "HEAD^{tree}").strip() == h1
     assert g("log", "-1", "--format=%s").strip() == "msg-1"
-    assert not sop.state_has(W, "commit", "C-1", sop.file_sha(D / "02_task.md"))
+    assert sop.state_has(W, "commit", "C-1", sop.file_sha(D / "02_task.md"))
 
     # 默认行为兼容旧 commit：prepare + apply + state 记 commit
     (r / "a.py").write_text("x = 3\n", encoding="utf-8")
