@@ -53,6 +53,25 @@ def tmp_root():
     return ROOT / "_probe" / "tmp"
 
 
+def env_prefix():
+    """当前进程 env 的 DSH_STATE_DIR / DSH_LEDGER → PowerShell 前缀（没设就不带）。"""
+    parts = []
+    for name in ("DSH_STATE_DIR", "DSH_LEDGER"):
+        val = (os.environ.get(name) or "").strip()
+        if val:
+            esc = val.replace("'", "''")
+            parts.append(f"$env:{name}='{esc}';")
+    return (" ".join(parts) + " ") if parts else ""
+
+
+def with_env_prefix(command):
+    """给 python 命令加当前 env 前缀；「写 …」这类非命令说明原样返回。"""
+    c = str(command).strip()
+    if not c.startswith("python "):
+        return command
+    return env_prefix() + c
+
+
 def new_tmpdir(prefix="dsh"):
     """在 tmp_root() 下用 os.makedirs 建普通临时目录（不用系统临时目录），进程结束时清理。"""
     import atexit
@@ -844,11 +863,12 @@ def next_action(W, repo=""):
         orig_txt = ""
     if not orig_txt:
         return {"action": "orig",
-                "command": f'python scripts/sop.py orig --workdir "{W}"',
+                "command": with_env_prefix(f'python scripts/sop.py orig --workdir "{W}"'),
                 "reason": "缺 00_orig.txt（主人原话，逐字）"}
     if not kb_ok(W):
         return {"action": "kb_lookup",
-                "command": f'python scripts/kb_lookup.py --query "<关键词>" --out "{W / "00_kb.md"}"',
+                "command": with_env_prefix(
+                    f'python scripts/kb_lookup.py --query "<关键词>" --out "{W / "00_kb.md"}"'),
                 "reason": "缺 00_kb.md（或为空）"}
     parent_md = W / "01_parent.md"
     if not parent_md.exists():
@@ -857,7 +877,7 @@ def next_action(W, repo=""):
     if (not is_pass_json(W / "03_parent_draft.json") or not is_pass_json(W / "03_plan_review.json")
             or not plan_fresh(W)):
         return {"action": "plan",
-                "command": f'python scripts/sop.py plan --workdir "{W}"',
+                "command": with_env_prefix(f'python scripts/sop.py plan --workdir "{W}"'),
                 "reason": "父单审单/拆单审单缺 PASS 或已过期（父单已改）"}
     if not confirm_ok(W):
         try:
@@ -866,14 +886,16 @@ def next_action(W, repo=""):
         except OSError:
             sha6 = ""
         return {"action": "confirm",
-                "command": (f'python scripts/sop.py confirm --workdir "{W}" '
-                            f'--text "<主人确认原话>" --challenge {sha6}'),
+                "command": with_env_prefix(
+                    f'python scripts/sop.py confirm --workdir "{W}" '
+                    f'--text "<主人确认原话>" --challenge {sha6}'),
                 "reason": "缺 01_confirm.txt 或与当前父单 sha 不符"}
     parent_id = load_toml(parent_md).get("id", "parent")
     if repo and not tag_exists(repo, parent_id):
         return {"action": "parent-start",
-                "command": (f'python scripts/assert.py --repo "{repo}" '
-                            f'--task "{parent_md}" --start'),
+                "command": with_env_prefix(
+                    f'python scripts/assert.py --repo "{repo}" '
+                    f'--task "{parent_md}" --start'),
                 "reason": f"父单还没 assert --start（{parent_id} 无基线）"}
     children = _child_tasks(W)
     if not children:
@@ -890,31 +912,47 @@ def next_action(W, repo=""):
                     "reason": f"{D.name} 缺 01_orig.txt"}
         if not is_pass_json(D / "03_draft.json") or not draft_fresh(D):
             return {"action": "child-draft",
-                    "command": (f'python scripts/sop.py child-draft --workdir "{W}" '
-                                f'--child "{D.name}"'),
+                    "command": with_env_prefix(
+                        f'python scripts/sop.py child-draft --workdir "{W}" '
+                        f'--child "{D.name}"'),
                     "reason": f"{D.name} 的子单审单缺 PASS 或已过期（子单已改）"}
         if not state_has(W, "start", tid, sha) or (repo and not tag_exists(repo, tid)):
             return {"action": "start",
-                    "command": f'python scripts/sop.py start --repo "{repo or "R"}" --child-dir "{D}"',
+                    "command": with_env_prefix(
+                        f'python scripts/sop.py start --repo "{repo or "R"}" --child-dir "{D}"'),
                     "reason": f"{tid} 还没 start（先 start 再改代码）"}
         if not state_has(W, "gate", tid, sha):
             if (D / "05_review.json").exists() or state_has(W, "round", tid, sha):
                 return {"action": "round2",
-                        "command": (f'python scripts/sop.py exec-prompt --workdir "{W}" '
-                                    f'--child "{D.name}"'),
+                        "command": with_env_prefix(
+                            f'python scripts/sop.py exec-prompt --workdir "{W}" '
+                            f'--child "{D.name}"'),
                         "reason": f"{tid} 上一轮未通过（assert FAIL / 复核 FLAG）→ 换模型返工后重跑 gate"}
             return {"action": "exec-prompt",
-                    "command": (f'python scripts/sop.py exec-prompt --workdir "{W}" '
-                                f'--child "{D.name}"'),
+                    "command": with_env_prefix(
+                        f'python scripts/sop.py exec-prompt --workdir "{W}" '
+                        f'--child "{D.name}"'),
                     "reason": f"{tid} 已 start，等执行器按任务单改代码"}
         if not state_has(W, "commit", tid, sha):
+            prep = with_env_prefix(
+                f'python scripts/sop.py commit --prepare --repo "{repo or "R"}" '
+                f'--child-dir "{D}"')
+            appl = with_env_prefix(
+                f'python scripts/sop.py commit --apply --repo "{repo or "R"}" '
+                f'--child-dir "{D}"')
             return {"action": "commit",
-                    "command": (f'python scripts/sop.py commit --repo "{repo or "R"}" '
-                                f'--child-dir "{D}"'),
-                    "reason": f"{tid} 的 gate 已 PASS，还没提交"}
+                    "command": prep,
+                    "steps": [
+                        {"role": "调度", "command": prep},
+                        {"role": "执行器", "command": appl},
+                    ],
+                    "reason": (f"{tid} 的 gate 已 PASS，还没提交：调度先跑 commit --prepare"
+                               f"（只写 {COMMIT_MANIFEST}、不写仓库），"
+                               f"再由执行器跑 commit --apply（只按清单 git add/commit、不写运行目录）")}
     if not state_has(W, "integrate", parent_id, file_sha(parent_md)):
         return {"action": "integrate",
-                "command": f'python scripts/sop.py integrate --repo "{repo or "R"}" --workdir "{W}"',
+                "command": with_env_prefix(
+                    f'python scripts/sop.py integrate --repo "{repo or "R"}" --workdir "{W}"'),
                 "reason": "所有子单已提交，还没做集成"}
     return {"action": "done", "command": "", "reason": "所有子单已提交且集成已通过"}
 
@@ -983,6 +1021,7 @@ def build_exec_prompt(W, D, repo=""):
     D = Path(D).resolve()
     td = load_toml(D / "02_task.md")
     allow = [str(x) for x in (td.get("allow") or [])]
+    pre = env_prefix()
     lines = [
         "你是「执行器」，只负责按任务单改代码；不调度、不审自己、不提交。",
         "",
@@ -992,6 +1031,8 @@ def build_exec_prompt(W, D, repo=""):
     ]
     if str(repo or "").strip():
         lines.append(f"仓库：{Path(repo).resolve()}")
+    if pre:
+        lines.append(f"环境前缀（每条命令前都带上）：{pre.strip()}")
     lines += [
         "",
         "必须遵守：",
@@ -999,7 +1040,7 @@ def build_exec_prompt(W, D, repo=""):
         "2. allow：" + (", ".join(allow) if allow else "(任务单未列 allow：禁止改动，直接回调度)"),
         "3. 不 git commit / git push；不跑 judge / assert / flow_check / sop gate / sop commit。",
         "4. 不自己审自己，不替调度做决定；任务单有歧义就停下回调度问，不要自行扩范围。",
-        "5. 改完跑任务单给的验证命令（默认：python -X utf8 -m pytest tests -q），如实记录结果。",
+        f"5. 改完跑任务单给的验证命令（默认：{pre}python -X utf8 -m pytest tests -q），如实记录结果。",
         "6. 完成后用 cross_session_reply 回调度：改了哪些文件 + 验证命令和结果 + 失败原因（如有）。",
     ]
     return "\n".join(lines) + "\n"

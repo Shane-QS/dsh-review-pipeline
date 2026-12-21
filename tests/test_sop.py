@@ -797,3 +797,53 @@ def test_next_ready_exec_prompt(tmp_path, capsys):
     assert sop.next_action(W)["action"] == "integrate"
     sop.state_add(W, "integrate", "P-1", sop.file_sha(parent))
     assert sop.next_action(W)["action"] == "done"
+
+
+def test_next_env_prefix(tmp_path, monkeypatch, capsys):
+    """next/exec-prompt 的命令带当前 DSH_STATE_DIR/DSH_LEDGER 前缀；提交步给出 prepare(调度)→apply(执行器)。"""
+    W, D, _parent, task = _sop_next_fixture(tmp_path)
+    monkeypatch.delenv("DSH_STATE_DIR", raising=False)
+    monkeypatch.delenv("DSH_LEDGER", raising=False)
+
+    # 没设 env → 不带前缀
+    act = sop.next_action(W)
+    assert act["action"] == "start"
+    assert act["command"].startswith("python scripts/sop.py start ")
+    assert "$env:" not in act["command"]
+
+    state = str(tmp_path / "state")
+    ledger = str(tmp_path / "run" / "ledger.jsonl")
+    monkeypatch.setenv("DSH_STATE_DIR", state)
+    monkeypatch.setenv("DSH_LEDGER", ledger)
+    pref = f"$env:DSH_STATE_DIR='{state}'; $env:DSH_LEDGER='{ledger}'; "
+
+    # next 的 JSON command 自带两段前缀
+    assert sop.main(["next", "--workdir", str(W)]) == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert out["command"].startswith(pref + "python scripts/sop.py start ")
+
+    # 只设一个 → 只带那一个
+    monkeypatch.delenv("DSH_STATE_DIR")
+    act = sop.next_action(W)
+    assert act["command"].startswith(
+        f"$env:DSH_LEDGER='{ledger}'; python scripts/sop.py start ")
+    assert "DSH_STATE_DIR" not in act["command"]
+    monkeypatch.setenv("DSH_STATE_DIR", state)
+
+    # exec-prompt 的验证命令同样带前缀
+    prompt = sop.build_exec_prompt(W, D)
+    assert f"{pref}python -X utf8 -m pytest tests -q" in prompt
+
+    # 推进到提交步：prepare（调度）→ apply（执行器）
+    sop.state_add(W, "start", "C-1", sop.file_sha(task))
+    assert sop.next_action(W)["action"] == "exec-prompt"
+    sop.state_add(W, "gate", "C-1", sop.file_sha(task))
+    (D / "05_review.json").write_text(json.dumps({"verdict": "PASS"}), encoding="utf-8")
+    act = sop.next_action(W)
+    assert act["action"] == "commit"
+    steps = act["steps"]
+    assert [s["role"] for s in steps] == ["调度", "执行器"]
+    assert "--prepare" in steps[0]["command"] and "--apply" in steps[1]["command"]
+    assert all(s["command"].startswith(pref) for s in steps)
+    assert act["command"] == steps[0]["command"]
+    assert "prepare" in act["reason"] and "apply" in act["reason"]
