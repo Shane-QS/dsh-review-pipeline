@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """judge_batch 的确定性单测（0 token）。"""
+import subprocess
 import sys
 from pathlib import Path
 
@@ -41,3 +42,30 @@ def test_single_block_too_big():
         assert "max_chars" in str(e)
     else:
         raise AssertionError("expected ValueError")
+
+
+def test_batch_supports_integration_stage(tmp_path, monkeypatch):
+    task = tmp_path / "task.md"
+    task.write_text("# 父任务单\n", encoding="utf-8")
+    diff = tmp_path / "full.diff"
+    diff.write_text(DIFF, encoding="utf-8")
+    log = tmp_path / "assert.log"
+    log.write_text("[assert] VERDICT: PASS\n", encoding="utf-8")
+    ctx = tmp_path / "context.md"
+    ctx.write_text("【覆盖表】\n", encoding="utf-8")
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen["cmd"] = list(cmd)
+        seen["task"] = Path(cmd[cmd.index("--task") + 1]).read_text(encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(jb.subprocess, "run", fake_run)
+    rc = jb.main(["--task", str(task), "--diff", str(diff), "--assert-log", str(log),
+                  "--stage", "integration", "--context", str(ctx)])
+    assert rc == 0
+    cmd = seen["cmd"]
+    assert cmd[cmd.index("--stage") + 1] == "integration"
+    assert cmd[cmd.index("--context") + 1] == str(ctx)
+    assert "INT_MISSING" in seen["task"]
+    assert "MISSING_SPEC" not in seen["task"]

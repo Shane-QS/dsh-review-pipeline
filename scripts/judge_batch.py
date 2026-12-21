@@ -3,20 +3,22 @@
 
 用法：
   python scripts/judge_batch.py --task <任务单.md> --diff <full.diff> --assert-log <assert.log>
+                                [--stage {review,integration}] [--context <上下文.md>]
                                 [--max-chars 60000] [--model ...]
 
 只在 judge.py 的 --max-chars 超限时用（集成复核的大 diff）。
-每批在任务单后追加一段「本批只含这些文件」说明，免得判官因为没看到别的文件判 MISSING_SPEC。
+每批在任务单后追加一段「本批只含这些文件」说明，免得判官因为没看到别的文件
+判本阶段对应的枚举（review → MISSING_SPEC；integration → INT_MISSING）。
 退出码：0 = 全批 PASS ｜ 3 = 任一批 FLAG ｜ 4 = 任一批 JUDGE_ERROR
 """
 import argparse
-import json
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 JUDGE = Path(__file__).with_name("judge.py")
+STAGE_MISSING = {"review": "MISSING_SPEC", "integration": "INT_MISSING"}
 
 
 def split_diff(diff):
@@ -59,6 +61,9 @@ def main(argv=None):
     ap.add_argument("--task", required=True)
     ap.add_argument("--diff", required=True)
     ap.add_argument("--assert-log", required=True)
+    ap.add_argument("--stage", choices=["review", "integration"], default="review",
+                    help="复核阶段：review（默认，子单复核）或 integration（集成复核）")
+    ap.add_argument("--context", default="", help="透传给 judge.py 的附加上下文文件")
     ap.add_argument("--max-chars", type=int, default=60000)
     ap.add_argument("--model", default="")
     a = ap.parse_args(argv)
@@ -76,9 +81,10 @@ def main(argv=None):
     except ValueError as e:
         print("[judge_batch] JUDGE_ERROR:", e); return 4
 
-    print("[judge_batch] diff %d 字符 → %d 批" % (len(diff_txt), len(bs)))
+    print(f"[judge_batch] stage={a.stage} diff {len(diff_txt)} 字符 → {len(bs)} 批")
 
     codes = []
+    missing_code = STAGE_MISSING[a.stage]
     with tempfile.TemporaryDirectory(prefix="judge-batch-") as td:
         for i, b in enumerate(bs, 1):
             names = []
@@ -86,12 +92,14 @@ def main(argv=None):
                 names.append(txt.splitlines()[0].split(" b/")[-1].strip())
             bdiff = Path(td) / ("batch-%d.diff" % i)
             bdiff.write_text("\n".join(b) + "\n", encoding="utf-8")
-            note = ("\n\n【本批说明】本批 diff 只包含以下文件：%s。\n"
-                    "其他文件由其他批次审。**不得**仅因本批没有某个文件而判 MISSING_SPEC。\n") % ("、".join(names))
+            note = (f"\n\n【本批说明】本批 diff 只包含以下文件：{'、'.join(names)}。\n"
+                    f"其他文件由其他批次审。**不得**仅因本批没有某个文件而判 {missing_code}。\n")
             btask = Path(td) / ("task-%d.md" % i)
             btask.write_text(task_txt + note, encoding="utf-8")
-            cmd = [sys.executable, str(JUDGE), "--stage", "review", "--task", str(btask),
+            cmd = [sys.executable, str(JUDGE), "--stage", a.stage, "--task", str(btask),
                    "--diff", str(bdiff), "--assert-log", a.assert_log]
+            if a.context:
+                cmd += ["--context", a.context]
             if a.model:
                 cmd += ["--model", a.model]
             print("[judge_batch] batch %d/%d: %s" % (i, len(bs), "、".join(names)))
