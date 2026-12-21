@@ -290,3 +290,29 @@ def test_integrate_context_includes_deliverables(tmp_path):
     assert "KB-CONTENT-1" in ctx and "SCHED-ERRORS-2" in ctx
     assert "PARENT-ONLY-3" not in ctx
     assert "C-1" in ctx and "A1" in ctx
+
+
+def test_child_draft_passes_parent_and_rules(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    W = tmp_path / "W"
+    D = W / "subtasks" / "C-1"
+    D.mkdir(parents=True)
+    parent = W / "01_parent.md"
+    parent.write_text("parent", encoding="utf-8")
+    (D / "01_orig.txt").write_text("orig", encoding="utf-8")
+    (D / "02_task.md").write_text("task", encoding="utf-8")
+    seen = []
+
+    def fake_judge_json(args, out_path):
+        seen.append([str(x) for x in args])
+        return 0, {"verdict": "PASS"}
+
+    monkeypatch.setattr(sop, "judge_json", fake_judge_json)
+    args = SimpleNamespace(workdir=str(W), child="C-1", repo="")
+    assert sop.cmd_child_draft(args) == 0
+    assert seen, "judge_json should have been called"
+    argv = seen[0]
+    assert "--parent" in argv
+    assert argv[argv.index("--parent") + 1] == str(parent.resolve())
+    assert "--rules" in argv
+    assert argv[argv.index("--rules") + 1] == str((ROOT / "docs" / "judge-rules.md").resolve())
