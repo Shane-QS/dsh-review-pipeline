@@ -57,6 +57,43 @@ def test_load_task_bad_allow(tmp_path):
     raise AssertionError("expected SystemExit")
 
 
+def test_max_lines_two_tier(tmp_path):
+    # 默认两档：软线 1000 只警告，硬线 2000 才 FAIL
+    soft, hard = a.max_lines_tiers({})
+    assert (soft, hard) == (1000, 2000)
+    viol, warn = a.check_max_lines({"ok.py": 1000, "warn.py": 1001, "fail.py": 2001}, soft, hard)
+    assert [x["file"] for x in viol] == ["fail.py"]
+    assert [x["file"] for x in warn] == ["warn.py"]
+
+    # 任务单 max_lines 覆盖硬线（范围内）
+    soft2, hard2 = a.max_lines_tiers({"max_lines": 500})
+    assert (soft2, hard2) == (1000, 500)
+    viol, warn = a.check_max_lines({"big.py": 501}, soft2, hard2)
+    assert [x["file"] for x in viol] == ["big.py"] and warn == []
+
+    soft3, hard3 = a.max_lines_tiers({"max_lines": 3000})
+    assert (soft3, hard3) == (1000, 3000)
+    viol, warn = a.check_max_lines({"big.py": 3001}, soft3, hard3)
+    assert [x["file"] for x in viol] == ["big.py"] and warn == []
+
+    # 超出 200–3000：辅助函数报 ValueError
+    for bad in (199, 3001):
+        try:
+            a.max_lines_tiers({"max_lines": bad})
+        except ValueError:
+            continue
+        raise AssertionError(f"expected ValueError for max_lines={bad}")
+
+    # load_task 也拒绝超范围
+    p = tmp_path / "t.md"
+    p.write_text('# x\n```toml\nid = "T-1"\nallow = ["a.py"]\nmax_lines = 199\n```\n', encoding="utf-8")
+    try:
+        a.load_task(p)
+    except SystemExit:
+        return
+    raise AssertionError("expected SystemExit")
+
+
 def test_golden_latest_auto_allowed():
     assert a.is_auto_allowed("docs/golden/latest.json")
     assert a.is_auto_allowed("DOCS\\GOLDEN\\LATEST.JSON")

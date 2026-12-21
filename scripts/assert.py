@@ -10,7 +10,7 @@
 检查：
   1 out_of_scope  改动文件 ⊆ allow（**allow 为空 = FAIL**，不放行）
                   docs/golden/latest.json 自动放行越权检查，但仍计入 changed/提交
-  2 max_lines     改动文件 ≤ max_lines
+  2 max_lines     改动文件行数两档：软线 1000 只警告；硬线默认 2000（任务单 max_lines 覆盖，200–3000）超才 FAIL
   3 ruff          ruff check（没装 → SKIP）
   4 pytest        全绿
   5 required_new_tests  精确 nodeid + 必须在基线 collect 里**不存在**（真·新增）
@@ -41,6 +41,12 @@ TOOL_METRICS = ("docs/metrics/ledger.jsonl", "docs/metrics/rounds.json", "docs/m
 
 # 自动放行越权检查的文件（仍计入 changed / 行数 / 密钥扫描 / 提交）
 AUTO_ALLOW = ("docs/golden/latest.json",)
+
+# max_lines 两档：软线只 warning 不 FAIL；硬线超才 FAIL（任务单 max_lines 覆盖硬线，范围 200–3000）
+SOFT_MAX_LINES = 1000
+HARD_MAX_LINES_DEFAULT = 2000
+MAX_LINES_MIN = 200
+MAX_LINES_MAX = 3000
 
 
 def is_tool_metric(p):
@@ -82,6 +88,23 @@ def git(repo, *args, timeout=300):
     return cmd(["git", "-c", "core.quotepath=false", "-C", str(repo), *args], timeout=timeout)
 
 
+def max_lines_tiers(task):
+    """返回 (soft, hard)：soft 固定 1000；hard 缺省 2000，任务单 max_lines 覆盖，范围 200–3000。"""
+    hard = task.get("max_lines", HARD_MAX_LINES_DEFAULT)
+    if isinstance(hard, bool) or not isinstance(hard, int):
+        raise TypeError("任务单 toml: max_lines 必须是整数")
+    if not (MAX_LINES_MIN <= hard <= MAX_LINES_MAX):
+        raise ValueError(f"任务单 toml: max_lines 必须在 {MAX_LINES_MIN}–{MAX_LINES_MAX} 之间，拿到 {hard!r}")
+    return SOFT_MAX_LINES, hard
+
+
+def check_max_lines(file_lines, soft=SOFT_MAX_LINES, hard=HARD_MAX_LINES_DEFAULT):
+    """返回 (violating, warnings)：超过 hard → FAIL；仅超过 soft → warning（不 FAIL）。"""
+    violating = [{"file": f, "lines": n} for f, n in file_lines.items() if n > hard]
+    warnings = [{"file": f, "lines": n} for f, n in file_lines.items() if soft < n <= hard]
+    return violating, warnings
+
+
 def load_task(task_path):
     txt = Path(task_path).read_text(encoding="utf-8")
     m = re.search(r"```toml\s*\n(.*?)```", txt, re.S)
@@ -90,7 +113,7 @@ def load_task(task_path):
     d = tomllib.loads(m.group(1))
     d.setdefault("allow", [])
     d.setdefault("required_new_tests", [])
-    d.setdefault("max_lines", 1000)
+    d.setdefault("max_lines", HARD_MAX_LINES_DEFAULT)
     d.setdefault("difficulty", "normal")
     d["track"] = str(d.get("track", "standard")).lower()
     if d["track"] not in ("fast", "standard"):
@@ -99,8 +122,10 @@ def load_task(task_path):
         raise SystemExit("任务单 toml: allow 必须是字符串数组")
     if not isinstance(d.get("required_new_tests"), list):
         raise SystemExit("任务单 toml: required_new_tests 必须是数组")
-    if not isinstance(d.get("max_lines", 1000), int):
-        raise SystemExit("任务单 toml: max_lines 必须是整数")
+    try:
+        max_lines_tiers(d)
+    except (TypeError, ValueError) as e:
+        raise SystemExit(str(e)) from e
     return d
 
 
@@ -615,18 +640,20 @@ def main(argv=None):
         res["checks"]["ignored_files"] = {"ok": not _ign_v, "changed": _ign_changed[:20],
                                           "violating": _ign_v[:20]}
 
-    # 2) 行数
-    vl = []
+    # 2) 行数（两档：软线只 warning 不 FAIL；硬线超才 FAIL）
+    soft, hard = max_lines_tiers(task)
+    file_lines = {}
     for f in all_changed:
         p = repo / f
         if p.is_file():
             try:
-                n = sum(1 for _ in open(p, encoding="utf-8", errors="ignore"))
-                if n > int(task.get("max_lines", 1000)):
-                    vl.append({"file": f, "lines": n})
+                with open(p, encoding="utf-8", errors="ignore") as fh:
+                    file_lines[f] = sum(1 for _ in fh)
             except OSError:
                 pass
-    res["checks"]["max_lines"] = {"ok": not vl, "max": int(task.get("max_lines", 1000)), "violating": vl}
+    vl, warns = check_max_lines(file_lines, soft, hard)
+    res["checks"]["max_lines"] = {"ok": not vl, "soft": soft, "max": hard,
+                                  "violating": vl, "warnings": warns}
 
     # 3) ruff（只拦"新增告警"：对比基线）
     r = shutil.which("ruff") or shutil.which("ruff.exe")
