@@ -13,3 +13,4 @@
 {"time": "2026-12-22 00:23", "queries": ["validate 判官", "JSON 校验"], "fts_ok": 2, "grep_hits": 17}
 {"time": "2026-12-22 00:29", "queries": ["子单 审单 父单", "rules"], "fts_ok": 1, "grep_hits": 13}
 {"time": "2026-12-22 00:37", "queries": ["原话 落盘 session 日志", "plan_check required_new_tests"], "fts_ok": 1, "grep_hits": 11}
+{"time": "2026-12-22 00:44", "queries": ["relock state", "task_sha"], "fts_ok": 2, "grep_hits": 0}
