@@ -2,6 +2,7 @@
 """ledger.py — 账本：每次判官调用记一行 jsonl。
 
 位置：docs/metrics/ledger.jsonl（一行一条 json）
+可用环境变量 DSH_LEDGER 覆盖路径（写到运行目录，不写仓库）。
 字段：ts / kind / stage / model / task / in_tokens / out_tokens / cost / verdict / code
 
 用法：
@@ -9,6 +10,7 @@
 """
 import datetime
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -16,19 +18,29 @@ ROOT = Path(__file__).resolve().parent.parent
 LEDGER = ROOT / "docs" / "metrics" / "ledger.jsonl"
 
 
+def ledger_path():
+    """当前账本路径：DSH_LEDGER 环境变量 > 模块变量 LEDGER（默认 docs/metrics/ledger.jsonl）。"""
+    env = (os.environ.get("DSH_LEDGER") or "").strip()
+    if env:
+        return Path(env)
+    return Path(LEDGER)
+
+
 def log(**kw):
-    LEDGER.parent.mkdir(parents=True, exist_ok=True)
+    p = ledger_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
     kw.setdefault("ts", datetime.datetime.now().isoformat(timespec="seconds"))
-    with open(LEDGER, "a", encoding="utf-8") as f:
+    with open(p, "a", encoding="utf-8") as f:
         f.write(json.dumps(kw, ensure_ascii=False) + "\n")
 
 
 def summary():
-    if not LEDGER.exists():
-        print("账本还没有: %s" % LEDGER); return
-    rows = [json.loads(l) for l in LEDGER.read_text(encoding="utf-8").splitlines() if l.strip()]
+    p = ledger_path()
+    if not p.exists():
+        print("账本还没有: %s" % p); return
+    rows = [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines() if l.strip()]
     cost = sum(float(r.get("cost") or 0) for r in rows)
-    print("账本 %s ｜ 共 %d 条 ｜ 总花费 $%.4f" % (LEDGER, len(rows), cost))
+    print("账本 %s ｜ 共 %d 条 ｜ 总花费 $%.4f" % (p, len(rows), cost))
     bys = {}
     for r in rows:
         k = (r.get("stage") or r.get("kind") or "?")

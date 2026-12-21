@@ -65,3 +65,65 @@ def test_golden_latest_auto_allowed():
     assert a.out_of_scope_violations(files, ["scripts/assert.py"]) == ["README.md"]
     # 只免越权，不是工具 metrics：仍计入 changed / 提交
     assert not a.is_tool_metric("docs/golden/latest.json")
+
+
+def test_start_without_git_tag(tmp_path, monkeypatch):
+    """--start 不依赖 git tag：tag 写不了也能存 state 基线；
+    sop/isolate 读基线时能用 state（tag 仍兼容）。"""
+    import json
+    import subprocess
+
+    def git_ok(*args):
+        r = subprocess.run(["git", "-C", str(repo)] + list(args), check=False, capture_output=True,
+                           text=True, encoding="utf-8", errors="replace")
+        if r.returncode != 0:
+            raise AssertionError(r.stderr)
+        return r
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git_ok("init", "-q")
+    git_ok("config", "user.email", "t@example.com")
+    git_ok("config", "user.name", "t")
+    (repo / "scripts").mkdir()
+    (repo / "scripts" / "assert.py").write_text("# base-assert\n", encoding="utf-8")
+    (repo / "scripts" / "run_with_guard.py").write_text("# base-guard\n", encoding="utf-8")
+    (repo / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    git_ok("add", "-A")
+    git_ok("commit", "-q", "-m", "base")
+    head = git_ok("rev-parse", "HEAD").stdout.strip()
+
+    tid = "T-NOTAG"
+    task = tmp_path / "02_task.md"
+    task.write_text(f'# t\n```toml\nid = "{tid}"\nallow = ["calc.py"]\n```\n', encoding="utf-8")
+    monkeypatch.setenv("DSH_STATE_DIR", str(tmp_path / "state"))
+
+    real_git = a.git
+
+    def fake_git(repo_arg, *args, **kw):
+        if args and args[0] == "tag":
+            return 128, "", "simulated: git tag unavailable"
+        return real_git(repo_arg, *args, **kw)
+
+    monkeypatch.setattr(a, "git", fake_git)
+    assert a.main(["--repo", str(repo), "--task", str(task), "--start"]) == 0
+
+    st = a.state_load(repo, tid)
+    assert st and st["head"] == head
+    tag = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet",
+                          f"refs/tags/dsh/{tid}-before"], check=False, capture_output=True)
+    assert tag.returncode != 0
+
+    if str(ROOT / "scripts") not in sys.path:
+        sys.path.insert(0, str(ROOT / "scripts"))
+    import sop
+    assert sop.tag_exists(str(repo), tid)
+    frozen = sop.frozen_gate_scripts(str(repo), tid)
+    assert frozen is not None
+    assert (frozen / "assert.py").read_text(encoding="utf-8") == "# base-assert\n"
+
+    import isolate as iso
+    dest = tmp_path / "sandbox"
+    assert iso.main(["new", "--repo", str(repo), "--tid", tid, "--dest", str(dest)]) == 0
+    meta = json.loads(Path(str(dest) + ".isolate.json").read_text(encoding="utf-8"))
+    assert meta["base"] == head

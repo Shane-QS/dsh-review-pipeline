@@ -163,3 +163,29 @@ def test_draft_parent_input():
     # 原话仍是原样片段，父单块不替换原话块
     assert "原话片段" in user
     assert user.index("【主人原话】") < user.index("【任务单】") < user.index("【父任务单】")
+
+
+def test_ledger_path_env(tmp_path, monkeypatch):
+    import json
+
+    import judge
+    import ledger
+    import sop
+
+    default = Path(ledger.LEDGER)
+    before = default.read_bytes() if default.exists() else b""
+    run_ledger = tmp_path / "run" / "ledger.jsonl"
+    monkeypatch.setenv("DSH_LEDGER", str(run_ledger))
+
+    ledger.log(kind="judge", stage="draft", task="T-1", cost=0.01)
+    judge.ledger_log(kind="judge", stage="review", task="T-1", cost=0.02)
+    sop._ledger_log(kind="executor", task="T-1", stage="start")
+
+    rows = [json.loads(l) for l in run_ledger.read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert [r["kind"] for r in rows] == ["judge", "judge", "executor"]
+    assert [r.get("stage") for r in rows] == ["draft", "review", "start"]
+    assert (default.read_bytes() if default.exists() else b"") == before
+    assert ledger.ledger_path() == run_ledger
+
+    monkeypatch.delenv("DSH_LEDGER")
+    assert ledger.ledger_path() == default

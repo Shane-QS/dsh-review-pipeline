@@ -2,8 +2,8 @@
 """assert.py — 流水线 0-token 机器门禁（v2, 2026-12-15 按 Claude 评审修）。
 
 用法：
-  python assert.py --repo DIR --task task.md             # 检查（对比 dsh/<id>-before 基线）
-  python assert.py --repo DIR --task task.md --start      # 开工前：干净树检查 + 打 tag + 存基线快照
+  python assert.py --repo DIR --task task.md             # 检查（对比 state 里存的基线 head；tag 仅兼容）
+  python assert.py --repo DIR --task task.md --start      # 开工前：干净树检查 + 存基线 state（tag 可选，仅兼容）
   python assert.py --repo DIR --task task.md --json       # 只输出 JSON（stdout 纯 JSON）
 
 退出码：0 = PASS ｜ 1 = FAIL ｜ 2 = PASS_WITH_SKIP（有 SKIP，门禁不放行）
@@ -540,10 +540,11 @@ def main(argv=None):
         ch, un = status_files(repo)
         if ch or un:
             print("[assert] 工作区不干净，拒绝开工:", (ch + un)[:5]); return 1
-        rc0, _, _ = git(repo, "rev-parse", "--verify", tag)
-        if rc0 == 0:
-            print("[assert] tag 已存在（这条任务已经 --start 过）:", tag); return 1
+        if state_file(repo, tid).exists():
+            print("[assert] state 已存在（这条任务已经 --start 过）:", state_file(repo, tid)); return 1
         rc2, head, _ = git(repo, "rev-parse", "HEAD")
+        if rc2 != 0 or not head.strip():
+            print("[assert] 取 HEAD 失败"); return 1
         col = collect_tests(repo)
         rc3, o3, e3 = cmd([PY, "-m", "pytest", "-q", "--tb=no"], cwd=str(repo), timeout=300)
         cnt = parse_pytest_counts((o3 or "") + (e3 or ""))
@@ -553,19 +554,18 @@ def main(argv=None):
               "ignored": ignored_snapshot(repo),
               "pytest_counts": cnt,
               "ruff_sig": sorted(ruff_sig(rr, repo) or []) if (rr := (shutil.which("ruff") or shutil.which("ruff.exe"))) else None}
-        rc, _, err = git(repo, "tag", tag)
-        if rc != 0:
-            print("[assert] 打 tag 失败:", tag, err.strip()); return 1
         try:
             sf = state_file(repo, tid)
             sf.parent.mkdir(parents=True, exist_ok=True)
             sf.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
         except Exception as e:
-            git(repo, "tag", "-d", tag)          # 写 state 失败 → 清掉刚打的 tag，避免孤儿
-            print("[assert] --start 写 state 失败，已清理 tag:", e); return 1
-        print("[assert] tag %s -> %s ; 基线测试 %s 条%s ; state 已存 %s" % (
+            print("[assert] --start 写 state 失败:", e); return 1
+        # tag 只作兼容回退点：能写就写，写不了（沙箱 / 只读 .git）不影响开工
+        rc_t, _, err_t = git(repo, "tag", "-f", tag, head.strip())
+        tag_note = "" if rc_t == 0 else " ; tag 未建（不依赖）: " + (err_t.strip()[:120] or "failed")
+        print("[assert] 基线 %s -> %s ; 基线测试 %s 条%s ; state 已存 %s%s" % (
             tag, head.strip()[:10], len(col or []),
-            (" ; 基线里已有失败: %s" % cnt["failed"]) if cnt.get("failed") else "", sf))
+            (" ; 基线里已有失败: %s" % cnt["failed"]) if cnt.get("failed") else "", sf, tag_note))
         return 0
 
     st = state_load(repo, tid)

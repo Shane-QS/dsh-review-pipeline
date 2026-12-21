@@ -49,7 +49,7 @@ def main(argv=None):
     x = ap.parse_args(argv)
     if x.cmd == "new":
         repo = Path(x.repo).resolve()
-        base = x.base or ("dsh/%s-before" % x.tid)
+        base = x.base or _state_base(repo, x.tid) or ("dsh/%s-before" % x.tid)
         rc, out, err = sh(["git", "-C", str(repo), "rev-parse", "--verify", base])
         if rc != 0:
             print("[isolate] 基线不存在:", base, (err or "")[:200]); return 1
@@ -106,6 +106,15 @@ def main(argv=None):
         return 0
 
     return 1
+
+
+def _state_base(repo, tid):
+    """assert --start 存在 repo 外 state 的基线 head（优先于兼容 tag）；取不到返回 None。"""
+    try:
+        import sop
+        return sop.state_baseline(repo, tid)
+    except (ImportError, OSError):
+        return None
 
 
 if __name__ == "__main__":

@@ -28,6 +28,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
+
+def ledger_log(**kw):
+    """写账本（ledger.py 按 DSH_LEDGER 解析路径，judge/sop 记账都跟随）。"""
+    try:
+        import ledger
+        ledger.log(**kw)
+    except Exception as e:
+        print("[ledger] warn:", e)
+
+
 DRAFT_CODES = {"DRAFT_MISSING", "DRAFT_OVERREACH", "REQ_CONFLICT"}
 REVIEW_CODES = {"MISSING_SPEC", "REGRESSION", "OUT_OF_SCOPE", "SECRET_LEAK"}
 PLAN_CODES = {"PLAN_MISSING", "PLAN_OVERREACH", "PLAN_CONFLICT"}
@@ -625,13 +635,9 @@ def main(argv=None):
     print("[judge:%s] stop=%s out=%s cost=$%s" % (a.stage, d.get("stop_reason"), u.get("output_tokens"), u.get("cost")))
 
     def _lg(verdict=None, code=None, out_sha=None):
-        try:
-            import ledger
-            ledger.log(kind="judge", stage=a.stage, model=a.model, task=_task_id(task, Path(a.task).name),
-                       in_tokens=u.get("input_tokens"), out_tokens=u.get("output_tokens"),
-                       cost=u.get("cost"), verdict=verdict, code=code, out_sha=out_sha)
-        except Exception as e:
-            print("[ledger] warn:", e)
+        ledger_log(kind="judge", stage=a.stage, model=a.model, task=_task_id(task, Path(a.task).name),
+                   in_tokens=u.get("input_tokens"), out_tokens=u.get("output_tokens"),
+                   cost=u.get("cost"), verdict=verdict, code=code, out_sha=out_sha)
 
     try:
         obj = json.loads(strip_fence(txt))

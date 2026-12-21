@@ -28,6 +28,7 @@ import argparse
 import contextlib
 import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -266,7 +267,7 @@ def main(argv=None):
 
     d = Path(a.dir) if a.dir else (WORKROOT / a.tid)
     warnings = []
-    led = a.ledger or str(ROOT / "docs" / "metrics" / "ledger.jsonl")
+    led = a.ledger or (os.environ.get("DSH_LEDGER") or "").strip() or str(ROOT / "docs" / "metrics" / "ledger.jsonl")
     if a.parent:
         ok_list, missing = check_parent(d, ledger_path=led)
         if a.repo:

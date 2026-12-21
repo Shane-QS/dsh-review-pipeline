@@ -255,7 +255,7 @@ def clean_metrics(repo):
 
 
 def frozen_gate_scripts(repo, tid):
-    """从基线 tag dsh/<tid>-before 取 scripts/*.py 冻结副本到临时目录，返回该 scripts 目录。
+    """从基线（state 里的 head，退回 tag dsh/<tid>-before）取 scripts/*.py 冻结副本到临时目录，返回该 scripts 目录。
 
     返回 None 表示取不到（gate 必须失败关闭，不能退回去跑工作树里的门禁脚本）。
     临时目录在进程结束时清理。
@@ -267,10 +267,11 @@ def frozen_gate_scripts(repo, tid):
     tmp = Path(tempfile.mkdtemp(prefix="dsh-gate-"))
     atexit.register(shutil.rmtree, tmp, ignore_errors=True)
     tar_path = tmp / "scripts.tar"
+    ref = baseline_ref(repo, tid)
     rc, out, err = sh(["git", "-C", str(repo), "archive", "--format=tar",
-                       "--output", str(tar_path), f"dsh/{tid}-before", "scripts"])
+                       "--output", str(tar_path), ref, "scripts"])
     if rc != 0 or not tar_path.exists():
-        print(f"[sop] 取基线门禁脚本失败 rc={rc}: {(err or out).strip()[:200]}")
+        print(f"[sop] 取基线门禁脚本失败 rc={rc} ref={ref}: {(err or out).strip()[:200]}")
         return None
     dest = tmp / "scripts"
     dest.mkdir(parents=True)
@@ -288,7 +289,7 @@ def frozen_gate_scripts(repo, tid):
         return None
     for need in ("assert.py", "run_with_guard.py"):
         if not (dest / need).exists():
-            print(f"[sop] 基线 tag 里缺 scripts/{need} —— 拒绝用工作树门禁脚本")
+            print(f"[sop] 基线 {ref} 里缺 scripts/{need} —— 拒绝用工作树门禁脚本")
             return None
     return dest
 
@@ -341,13 +342,51 @@ def parent_started(repo, task_path):
         return True, ""
     if tag_exists(repo, parent):
         return True, ""
-    return False, f"父单还没 assert --start（缺 tag dsh/{parent}-before）"
+    return False, f"父单还没 assert --start（缺 state 基线 / tag dsh/{parent}-before）"
 
 
 def tag_exists(repo, tid):
+    """该任务是否已经 --start：优先看 repo 外的 state 基线，兼容旧 tag。"""
+    if state_baseline(repo, tid):
+        return True
     rc, _, _ = sh(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet",
                    "refs/tags/dsh/%s-before" % tid])
     return rc == 0
+
+
+_ASSERT_MOD = None
+
+
+def _assert_mod():
+    """加载 assert.py 读 state（assert 是关键字，不能直接 import）。"""
+    global _ASSERT_MOD
+    if _ASSERT_MOD is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("dsh_assert_state", SCRIPTS / "assert.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _ASSERT_MOD = mod
+    return _ASSERT_MOD
+
+
+def state_baseline(repo, tid):
+    """assert --start 存在 repo 外 state 的基线 head；没有/无效返回 None。"""
+    try:
+        st = _assert_mod().state_load(Path(repo).resolve(), tid)
+    except (OSError, ImportError, AttributeError, ValueError):
+        return None
+    if not isinstance(st, dict):
+        return None
+    head = str(st.get("head") or "").strip()
+    if not head:
+        return None
+    rc, out, _ = sh(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", head + "^{commit}"])
+    return out.strip() if rc == 0 and out.strip() else None
+
+
+def baseline_ref(repo, tid):
+    """基线 ref：state 基线 head 优先，退回兼容 tag dsh/<tid>-before。"""
+    return state_baseline(repo, tid) or ("dsh/%s-before" % tid)
 
 
 def _isatty():
@@ -477,7 +516,7 @@ def cmd_gate(a):
     if not state_has(D.parent.parent, "start", tid, file_sha(D / "02_task.md")):
         print("[sop] 状态机：没有 start 成功记录（或 task_sha 不符）→ 拒绝 gate"); return 1
     if not tag_exists(repo, tid):
-        print("[sop] 还没 assert --start（缺 tag dsh/%s-before）—— 先 start 再改代码" % tid); return 1
+        print("[sop] 还没 assert --start（缺 state 基线 / tag dsh/%s-before）—— 先 start 再改代码" % tid); return 1
     clean_metrics(repo)
     log = D / "04_assert.log"; diff = D / "04_diff.txt"; ctx = D / "05_context.md"
     frozen = frozen_gate_scripts(repo, tid)
@@ -503,7 +542,7 @@ def cmd_gate(a):
         print("进入 Round2：换模型 + 失败日志 + 回滚基线")
         return 1
     sh([PY, "-X", "utf8", str(SCRIPTS / "review_pack.py"), "--repo", repo,
-        "--task", str(D / "02_task.md"), "--base", "dsh/%s-before" % tid,
+        "--task", str(D / "02_task.md"), "--base", baseline_ref(repo, tid),
         "--assert-log", str(log), "--out", str(ctx), "--orig-dir", str(D.parent.parent)])
     rc, obj = judge_json(["--stage", "review", "--task", str(D / "02_task.md"),
                           "--diff", str(diff), "--assert-log", str(log),
