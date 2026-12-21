@@ -431,6 +431,29 @@ def test_child_draft_passes_parent_and_rules(tmp_path, monkeypatch):
     assert argv[argv.index("--rules") + 1] == str((ROOT / "docs" / "judge-rules.md").resolve())
 
 
+def test_plan_passes_orig(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    W = tmp_path / "W"
+    W.mkdir()
+    (W / "01_parent.md").write_text("parent", encoding="utf-8")
+    orig = W / "00_orig.txt"
+    orig.write_text("orig", encoding="utf-8")
+    seen = []
+
+    def fake_judge_json(args, out_path):
+        seen.append([str(x) for x in args])
+        return 0, {"verdict": "PASS"}
+
+    monkeypatch.setattr(sop, "judge_json", fake_judge_json)
+    args = SimpleNamespace(workdir=str(W), repo="")
+    assert sop.cmd_plan(args) == 0
+    assert len(seen) == 2
+    plan_args = seen[1]
+    assert plan_args[:2] == ["--stage", "plan"]
+    assert "--orig" in plan_args
+    assert plan_args[plan_args.index("--orig") + 1] == str(orig.resolve())
+
+
 def test_relock_syncs_state(tmp_path, monkeypatch):
     import hashlib
     import importlib.util

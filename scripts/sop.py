@@ -414,6 +414,7 @@ def cmd_plan(a):
                           "--orig", str(W / "00_orig.txt"), "--rules", str(rules)],
                          W / "03_parent_draft.json")
     rc2, o2 = judge_json(["--stage", "plan", "--task", str(W / "01_parent.md"),
+                          "--orig", str(W / "00_orig.txt"),
                           "--children", child_glob(W)], W / "03_plan_review.json")
     print("[sop] parent draft:", (o1 or {}).get("verdict"), " plan:", (o2 or {}).get("verdict"))
     commit_ledger(getattr(a, "repo", ""), "plan")
