@@ -60,6 +60,58 @@ def file_sha(p):
     return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 
 
+def task_sha(p):
+    """任务单 sha，与 judge.inputs_of / flow_check._task_sha 同口径（文本读入、统一换行后的 utf-8）。"""
+    import hashlib
+    try:
+        return hashlib.sha256(Path(p).read_text(encoding="utf-8", errors="replace").encode("utf-8")).hexdigest()
+    except OSError:
+        return ""
+
+
+def _inputs_task_sha(p):
+    try:
+        obj = json.loads(Path(p).read_text(encoding="utf-8"))
+        return str(((obj.get("_inputs") or {}).get("task_sha")) or "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def require_fresh_draft(D):
+    """03_draft.json._inputs.task_sha 必须等于当前 02_task.md 的 sha；relock 后旧 draft 作废。"""
+    D = Path(D)
+    want = task_sha(D / "02_task.md")
+    got = _inputs_task_sha(D / "03_draft.json")
+    if want and got == want:
+        return True
+    print(f"[sop] 03_draft.json._inputs.task_sha={got or '(缺失)'} 与当前 02_task.md sha={want or '(缺失)'} 不符（任务单已改/relock，旧审单作废）"
+          f" → 请重跑 child-draft：python scripts/sop.py child-draft --workdir {D.parent.parent} --child {D.name}")
+    return False
+
+
+def require_fresh_plan(W):
+    """03_plan_review.json._inputs.task_sha 必须等于当前 01_parent.md 的 sha；relock 后旧拆单审查作废。"""
+    W = Path(W)
+    want = task_sha(W / "01_parent.md")
+    got = _inputs_task_sha(W / "03_plan_review.json")
+    if want and got == want:
+        return True
+    print(f"[sop] 03_plan_review.json._inputs.task_sha={got or '(缺失)'} 与当前 01_parent.md sha={want or '(缺失)'} 不符（任务单已改/relock，旧拆单审查作废）"
+          f" → 请重跑 sop plan：python scripts/sop.py plan --workdir {W}")
+    return False
+
+
+def require_fresh_child_drafts(W):
+    """集成前：subtasks 下每个带 02_task.md 的子单，其 03_draft.json 必须绑定当前子单 sha。"""
+    sub = Path(W) / "subtasks"
+    if not sub.is_dir():
+        return True
+    for d in sorted(x for x in sub.iterdir() if x.is_dir()):
+        if (d / "02_task.md").exists() and not require_fresh_draft(d):
+            return False
+    return True
+
+
 def state_add(W, cmd, tid, task_sha, extra=None):
     import datetime as _dt
     p = Path(W) / ".sop" / "state.jsonl"
@@ -350,6 +402,10 @@ def cmd_child_draft(a):
 def cmd_start(a):
     if not require_confirm(Path(a.child_dir).resolve().parent.parent):
         return 1
+    if not require_fresh_draft(Path(a.child_dir).resolve()):
+        return 1
+    if not require_fresh_plan(Path(a.child_dir).resolve().parent.parent):
+        return 1
     if not is_pass_json(Path(a.child_dir) / "03_draft.json"):
         print("[sop] 03_draft.json 不是 PASS —— 审单通过才能 start"); return 1
     _ok, _msg = parent_started(a.repo, Path(a.child_dir) / "02_task.md")
@@ -370,6 +426,10 @@ def cmd_start(a):
 def cmd_gate(a):
     D = Path(a.child_dir).resolve(); repo = a.repo
     if not require_confirm(D.parent.parent):
+        return 1
+    if not require_fresh_draft(D):
+        return 1
+    if not require_fresh_plan(D.parent.parent):
         return 1
     if not is_pass_json(D / "03_draft.json"):
         print("[sop] 03_draft.json 不是 PASS —— 审单通过才能 gate"); return 1
@@ -407,6 +467,10 @@ def cmd_gate(a):
 def cmd_commit(a):
     D = Path(a.child_dir).resolve(); repo = a.repo
     if not require_confirm(D.parent.parent):
+        return 1
+    if not require_fresh_draft(D):
+        return 1
+    if not require_fresh_plan(D.parent.parent):
         return 1
     if not is_pass_json(D / "05_review.json"):
         print("[sop] 05_review.json 不是 PASS —— 复核通过才能提交"); return 1
@@ -506,6 +570,10 @@ def build_integration_context(W):
 def cmd_integrate(a):
     W = Path(a.workdir).resolve(); repo = a.repo
     if not require_confirm(W):
+        return 1
+    if not require_fresh_plan(W):
+        return 1
+    if not require_fresh_child_drafts(W):
         return 1
     parent = load_toml(W / "01_parent.md").get("id", "parent")
     inter = W / "integration"; inter.mkdir(exist_ok=True)

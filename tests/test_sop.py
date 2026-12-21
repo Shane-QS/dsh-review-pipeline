@@ -193,9 +193,15 @@ def test_gate_assert_fail_bumps(tmp_path, monkeypatch, capsys):
     (W / "01_confirm.txt").write_text(
         json.dumps({"text": "ok", "parent_sha": sop.file_sha(W / "01_parent.md")}),
         encoding="utf-8")
+    (W / "03_plan_review.json").write_text(
+        json.dumps({"verdict": "PASS", "_stage": "plan",
+                    "_inputs": {"task_sha": sop.task_sha(W / "01_parent.md")}}),
+        encoding="utf-8")
     (D / "02_task.md").write_text(
         '# c\n```toml\nid = "C-1"\nallow = ["a.py"]\n```\n', encoding="utf-8")
-    (D / "03_draft.json").write_text(json.dumps({"verdict": "PASS"}), encoding="utf-8")
+    (D / "03_draft.json").write_text(
+        json.dumps({"verdict": "PASS", "_inputs": {"task_sha": sop.task_sha(D / "02_task.md")}}),
+        encoding="utf-8")
     sop.state_add(W, "start", "C-1", sop.file_sha(D / "02_task.md"))
     monkeypatch.setattr(sop, "tag_exists", lambda repo, tid: True)
     seen = []
@@ -248,9 +254,15 @@ def test_gate_cleans_metrics_before_assert(tmp_path, monkeypatch):
     (W / "01_confirm.txt").write_text(
         json.dumps({"text": "ok", "parent_sha": sop.file_sha(W / "01_parent.md")}),
         encoding="utf-8")
+    (W / "03_plan_review.json").write_text(
+        json.dumps({"verdict": "PASS", "_stage": "plan",
+                    "_inputs": {"task_sha": sop.task_sha(W / "01_parent.md")}}),
+        encoding="utf-8")
     (D / "02_task.md").write_text(
         '# c\n```toml\nid = "C-1"\nallow = ["a.py"]\n```\n', encoding="utf-8")
-    (D / "03_draft.json").write_text(json.dumps({"verdict": "PASS"}), encoding="utf-8")
+    (D / "03_draft.json").write_text(
+        json.dumps({"verdict": "PASS", "_inputs": {"task_sha": sop.task_sha(D / "02_task.md")}}),
+        encoding="utf-8")
     sop.state_add(W, "start", "C-1", sop.file_sha(D / "02_task.md"))
     monkeypatch.setattr(sop, "tag_exists", lambda repo, tid: True)
 
@@ -339,9 +351,15 @@ def test_start_begins_round_guard(tmp_path, monkeypatch):
     (W / "01_confirm.txt").write_text(
         json.dumps({"text": "ok", "parent_sha": hashlib.sha256(b"p").hexdigest()}),
         encoding="utf-8")
+    (W / "03_plan_review.json").write_text(
+        json.dumps({"verdict": "PASS", "_stage": "plan",
+                    "_inputs": {"task_sha": sop.task_sha(W / "01_parent.md")}}),
+        encoding="utf-8")
     (D / "02_task.md").write_text(
         '# c\n```toml\nid = "C-1"\nallow = ["a.py"]\n```\n', encoding="utf-8")
-    (D / "03_draft.json").write_text(json.dumps({"verdict": "PASS"}), encoding="utf-8")
+    (D / "03_draft.json").write_text(
+        json.dumps({"verdict": "PASS", "_inputs": {"task_sha": sop.task_sha(D / "02_task.md")}}),
+        encoding="utf-8")
     led = tmp_path / "ledger.jsonl"
     monkeypatch.setattr(ledger, "LEDGER", led)
     monkeypatch.setenv("DSH_EXECUTOR_MODEL", "deepseek/test-executor")
@@ -442,3 +460,58 @@ def test_relock_syncs_state(tmp_path, monkeypatch):
     psha = hashlib.sha256(ptask.read_bytes()).hexdigest()
     assert mod.main(["--repo", str(repo), "--task", str(ptask), "--relock"]) == 0
     assert sop.state_has(W2, "start", "P-1", psha)
+
+
+def test_stale_draft_rejected_after_relock(tmp_path, monkeypatch, capsys):
+    """relock（02_task.md sha 变）后，旧 03_draft.json 在 start/gate/commit 被拒并提示重跑 child-draft；
+    父单 relock 后旧 03_plan_review.json 在 gate/commit/integrate 被拒并提示重跑 sop plan。"""
+    from types import SimpleNamespace
+
+    W = tmp_path / "W"
+    D = W / "subtasks" / "C-1"
+    D.mkdir(parents=True)
+    parent = W / "01_parent.md"
+    parent.write_text("p", encoding="utf-8")
+    (W / "01_confirm.txt").write_text(
+        json.dumps({"text": "ok", "parent_sha": sop.file_sha(parent)}), encoding="utf-8")
+    (W / "03_plan_review.json").write_text(
+        json.dumps({"verdict": "PASS", "_stage": "plan",
+                    "_inputs": {"task_sha": sop.task_sha(parent)}}), encoding="utf-8")
+    task = D / "02_task.md"
+    task.write_text('# c\n```toml\nid = "C-1"\nallow = ["a.py"]\n```\n', encoding="utf-8")
+    draft = D / "03_draft.json"
+    old_sha = sop.task_sha(task)
+    draft.write_text(json.dumps({"verdict": "PASS", "_inputs": {"task_sha": old_sha}}), encoding="utf-8")
+    (D / "05_review.json").write_text(json.dumps({"verdict": "PASS"}), encoding="utf-8")
+    sop.state_add(W, "start", "C-1", sop.file_sha(task))
+    monkeypatch.setattr(sop, "tag_exists", lambda repo, tid: True)
+    calls = []
+
+    def fake_sh(args, cwd=None):
+        calls.append([str(x) for x in args])
+        return 0, "", ""
+
+    monkeypatch.setattr(sop, "sh", fake_sh)
+    args = SimpleNamespace(repo=str(tmp_path / "r"), child_dir=str(D))
+
+    # relock：子单改了 → 旧 draft 的 task_sha 过时
+    task.write_text('# c\n```toml\nid = "C-1"\nallow = ["a.py"]\n# relocked\n```\n', encoding="utf-8")
+    assert sop.task_sha(task) != old_sha
+    for fn in (sop.cmd_start, sop.cmd_gate, sop.cmd_commit):
+        assert fn(args) == 1
+        assert "child-draft" in capsys.readouterr().out
+    assert not any("assert.py" in x for c in calls for x in c)
+
+    # 重跑 child-draft 后 draft 恢复有效；再改父单 → 旧 plan_review 作废
+    draft.write_text(json.dumps({"verdict": "PASS", "_inputs": {"task_sha": sop.task_sha(task)}}),
+                     encoding="utf-8")
+    parent.write_text("p2", encoding="utf-8")
+    (W / "01_confirm.txt").write_text(
+        json.dumps({"text": "ok", "parent_sha": sop.file_sha(parent)}), encoding="utf-8")
+    assert sop.cmd_gate(args) == 1
+    assert "sop plan" in capsys.readouterr().out
+    assert sop.cmd_commit(args) == 1
+    assert "sop plan" in capsys.readouterr().out
+    assert sop.cmd_integrate(SimpleNamespace(repo=str(tmp_path / "r"), workdir=str(W))) == 1
+    assert "sop plan" in capsys.readouterr().out
+    assert not any("assert.py" in x for c in calls for x in c)
