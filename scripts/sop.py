@@ -181,6 +181,26 @@ def is_pass(out):
 METRIC_FILES = ("docs/metrics/ledger.jsonl", "docs/metrics/rounds.json", "docs/metrics/kb_log.jsonl")
 
 
+def clean_metrics(repo):
+    """assert 跑前：把工作树有改动的 metrics 还原（避免脏 metrics 污染 TREE_HASH）。
+
+    只处理 tracked 且工作树有改动的三张 metrics；不碰别的文件。
+    返回被还原的相对路径列表。
+    """
+    if not repo:
+        return []
+    cleaned = []
+    for rel in METRIC_FILES:
+        _rc, out, _ = sh(["git", "-C", repo, "status", "--porcelain",
+                          "--untracked-files=no", "--", rel])
+        if out.strip():
+            sh(["git", "-C", repo, "checkout", "--", rel])
+            cleaned.append(rel)
+    if cleaned:
+        print("[sop] 还原脏 metrics:", ", ".join(cleaned))
+    return cleaned
+
+
 def commit_ledger(repo, label):
     """判官/round_guard/kb_lookup 会写脏 metrics（tracked）→ 一起单独提交（有脏就加）。"""
     if not repo:
@@ -342,6 +362,7 @@ def cmd_gate(a):
         print("[sop] 状态机：没有 start 成功记录（或 task_sha 不符）→ 拒绝 gate"); return 1
     if not tag_exists(repo, tid):
         print("[sop] 还没 assert --start（缺 tag dsh/%s-before）—— 先 start 再改代码" % tid); return 1
+    clean_metrics(repo)
     log = D / "04_assert.log"; diff = D / "04_diff.txt"; ctx = D / "05_context.md"
     rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "assert.py"), "--repo", repo,
                        "--task", str(D / "02_task.md"), "--log", str(log), "--emit-diff", str(diff)])
@@ -472,6 +493,7 @@ def cmd_integrate(a):
         return 1
     parent = load_toml(W / "01_parent.md").get("id", "parent")
     inter = W / "integration"; inter.mkdir(exist_ok=True)
+    clean_metrics(repo)
     rc, out, err = sh([PY, "-X", "utf8", str(SCRIPTS / "assert.py"), "--repo", repo,
                        "--task", str(W / "01_parent.md"), "--log", str(inter / "04_assert.log"),
                        "--emit-diff", str(inter / "04_diff.txt")])

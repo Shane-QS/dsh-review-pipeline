@@ -196,6 +196,68 @@ def test_gate_assert_fail_bumps(tmp_path, monkeypatch, capsys):
     assert rounds[-1]["round"] == 1
 
 
+def test_gate_cleans_metrics_before_assert(tmp_path, monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+
+    r = tmp_path / "r"; r.mkdir()
+
+    def g(*a):
+        subprocess.run(["git", "-C", str(r)] + list(a), check=True, capture_output=True)
+
+    g("init", "-q"); g("config", "user.email", "t@e"); g("config", "user.name", "t")
+    met = r / "docs" / "metrics"; met.mkdir(parents=True)
+    names = ("ledger.jsonl", "rounds.json", "kb_log.jsonl")
+    for n in names:
+        (met / n).write_text("clean\n", encoding="utf-8")
+    (r / "a.py").write_text("x = 1\n", encoding="utf-8")
+    g("add", "-A"); g("commit", "-q", "-m", "init")
+    for n in names:
+        (met / n).write_text("dirty\n", encoding="utf-8")
+    (r / "a.py").write_text("y = 2\n", encoding="utf-8")
+
+    W = tmp_path / "W"
+    D = W / "subtasks" / "C-1"
+    D.mkdir(parents=True)
+    (W / "01_parent.md").write_text("p", encoding="utf-8")
+    (W / "01_confirm.txt").write_text(
+        json.dumps({"text": "ok", "parent_sha": sop.file_sha(W / "01_parent.md")}),
+        encoding="utf-8")
+    (D / "02_task.md").write_text(
+        '# c\n```toml\nid = "C-1"\nallow = ["a.py"]\n```\n', encoding="utf-8")
+    (D / "03_draft.json").write_text(json.dumps({"verdict": "PASS"}), encoding="utf-8")
+    sop.state_add(W, "start", "C-1", sop.file_sha(D / "02_task.md"))
+    monkeypatch.setattr(sop, "tag_exists", lambda repo, tid: True)
+
+    real_sh = sop.sh
+    seen = []
+
+    def fake_sh(args, cwd=None):
+        args = [str(x) for x in args]
+        seen.append(args)
+        if any("assert.py" in x for x in args):
+            # 跑 assert 的那一刻，三张 metrics 必须已经还原
+            assert all((met / n).read_text(encoding="utf-8") == "clean\n" for n in names)
+            return 1, "[assert] VERDICT: FAIL\n", ""
+        if any("round_guard.py" in x for x in args):
+            return 0, "[guard] C-1 rounds=1", ""
+        if args and args[0] == "git":
+            return real_sh(args, cwd=cwd)
+        return 0, "", ""
+
+    monkeypatch.setattr(sop, "sh", fake_sh)
+    args = SimpleNamespace(repo=str(r), child_dir=str(D))
+    assert sop.cmd_gate(args) == 1
+
+    for n in names:
+        assert (met / n).read_text(encoding="utf-8") == "clean\n"
+    checkouts = [i for i, a in enumerate(seen) if a[:2] == ["git", "-C"] and "checkout" in a]
+    assert len(checkouts) >= 3
+    assert any("assert.py" in x for i, a in enumerate(seen) if i > max(checkouts) for x in a)
+    # 别的文件不动
+    assert (r / "a.py").read_text(encoding="utf-8") == "y = 2\n"
+
+
 def test_state_file_legacy_fallback(tmp_path, monkeypatch):
     import hashlib
     import importlib.util
